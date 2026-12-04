@@ -298,3 +298,28 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .history-list button[aria-current] { background: #e6f4ee; color: var(--ink); opacity: 1; }
 .history-list strong, .history-list time { font-size: 11px; color: var(--muted); }
 .history-list time { margin-left: auto; }
+.audio-panel { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.audio-panel h2 { font-size: 15px; }
+.audio-panel details { border: 1px solid var(--line); border-radius: 9px; }
+.audio-panel summary { cursor: pointer; font-weight: 750; padding: 10px 12px; font-size: 13px; }
+.audio-section, .audio-cue { min-width: 0; display: grid; gap: 8px; }
+.audio-section { padding: 8px 12px 12px; }
+.audio-section label { display: grid; min-width: 0; gap: 3px; font-size: 12px; }
+.audio-section .audio-check { display: flex; align-items: center; gap: 5px; }
+.audio-section input[type=file], .audio-section select { width: 100%; }
+.audio-event-grid, .audio-library-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+.audio-cue { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.audio-cue legend, .audio-file strong { font-weight: 750; font-size: 12px; }
+.audio-file { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid var(--line); padding: 8px; border-radius: 8px; font-size: 12px; }
+.audio-file > strong, .audio-file > label { flex-basis: 100%; }
+.audio-file > span { color: var(--muted); }
+.audio-section .audio-level { grid-template-columns: minmax(0, 1fr) 4ch; align-items: center; }
+.audio-level span { grid-column: 1 / -1; }
+.audio-level input { width: 100%; accent-color: var(--green); }
+.sound-toggle { position: absolute; z-index: 8; width: var(--sound-size); height: var(--sound-size); min-height: 0; padding: 0; background: #fff; color: #155e51; box-shadow: 0 2px 6px #18372a22; }
+.sound-toggle span { position: absolute; font-size: 14px; right: 3px; top: 0; }
+.sound-top-left, .sound-top-right { top: 10px; }
+.sound-bottom-left, .sound-bottom-right { bottom: 10px; }
+.sound-top-left, .sound-bottom-left { left: 10px; }
+.sound-top-right, .sound-bottom-right { right: 10px; }
+[data-audio-status]:empty { display: none; }
