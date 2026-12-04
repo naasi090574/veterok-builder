@@ -1,3 +1,4 @@
+import { gameAudio } from './game-audio.js';
 import { breathSettings, exitFor, makeBreathPlan } from './breath.js';
 import { imageUrl } from './images.js';
 import { animateMotion } from './motion.js';
@@ -36,7 +37,7 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     <h1>${escape(game.title)}</h1>`}
     <div class="player-scene">${scene(game, { targets })}</div>
     <div class="player-controls">
-      <p data-breath-warning></p>
+      <p data-breath-warning></p><p data-audio-status aria-live="polite"></p>
       <p role="status" data-progress ${settings.counter ? '' : 'class="sr-only"'}></p>
       <button class="button secondary" data-breath-undo ${settings.undo ? '' : 'hidden'}>Отменить выдох</button>
       <button class="button secondary" data-breath-restart hidden>Начать заново</button>
@@ -44,6 +45,7 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   const stage = root.querySelector('.scene');
   const nodes = new Map([...stage.querySelectorAll('[data-piece]')].map(node => [node.dataset.piece, node]));
   const motion = animateMotion(stage, game.elements, nodes, game.motionDefaults);
+  const sound = game.audio ? gameAudio(game, stage, root.querySelector('[data-audio-status]')) : null;
   const rewardLayers = game.elements.filter(item => item.type === 'reward').map(item => nodes.get(item.id)).filter(Boolean);
   const history = [];
   const processed = new Set();
@@ -69,7 +71,8 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   const warning = root.querySelector('[data-breath-warning]');
 
   function update() {
-    const complete = plan.groups.length > 0 && history.length === plan.groups.length && !running.size;
+    const complete = plan.groups.length > 0 && history.length === plan.groups.length && history.every(action => !action.pending);
+    if (complete) sound?.complete();
     const remaining = plan.numbers.size - processed.size;
     progress.textContent = complete ? `Упражнение завершено. ${history.length} из ${plan.groups.length}.`
       : `${objectMode ? 'Действия' : 'Выдохи'}: ${history.length} из ${plan.groups.length} · объектов: ${remaining}`;
@@ -86,7 +89,13 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     for (const id of replacements.keys()) nodes.get(id).hidden = complete && settings.clean;
   }
 
-  function finish(item, animation, asset, timing) {
+  function finished(action) {
+    action.pending -= 1;
+    if (action.pending === 0 && action.token) sound?.end(action.token);
+    update();
+  }
+
+  function finish(item, animation, asset, timing, action) {
     if (animation && running.get(item.id) !== animation) return;
     const node = nodes.get(item.id);
     if (asset) {
@@ -107,17 +116,17 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
         if (running.get(item.id) !== fadeIn) return;
         running.delete(item.id);
         fadeIn.cancel();
-        update();
+        finished(action);
       };
       return;
     }
     running.delete(item.id);
     node.hidden = true;
     animation?.cancel();
-    update();
+    finished(action);
   }
 
-  function process(item) {
+  function process(item, action) {
     const node = nodes.get(item.id);
     const preferred = exitFor(item, settings);
     const asset = preferred.kind === 'replace' && imageUrl(preferred.asset);
@@ -128,7 +137,7 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
       node.tabIndex = -1;
     }
     if (effect.kind === 'instant') {
-      finish(item, null, null);
+      finish(item, null, null, null, action);
       return;
     }
     const smooth = Math.min(1, Math.max(0, effect.smoothness / 100));
@@ -142,7 +151,7 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
       clips.set(item.id, node.style.clipPath);
       node.style.clipPath = '';
     }
-    animation.onfinish = () => finish(item, animation, asset, timing);
+    animation.onfinish = () => finish(item, animation, asset, timing, action);
   }
 
   function restore(item) {
@@ -166,29 +175,43 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     motion.freeze(item.id, false);
   }
 
-  function advance(id) {
+  function advance(id, byButton = false) {
+    sound?.activate();
     const now = performance.now();
     if (now - lastAction < settings.interval || history.length >= plan.groups.length) return;
     if (!objectMode && settings.block && running.size) return;
     const group = objectMode ? plan.groups.find(([item]) => item.id === id && !processed.has(id)) : plan.groups[history.length];
     if (!group?.length) return;
     lastAction = now;
-    history.push(group);
+    const replacement = group.some(item => {
+      const effect = exitFor(item, settings);
+      return effect.kind === 'replace' && !!imageUrl(effect.asset);
+    });
+    const action = { group, pending: group.length, token: sound?.action(group, history.length + 1, objectMode, replacement) };
+    history.push(action);
+    if (byButton) sound?.event('button', action.token);
     for (const item of group) processed.add(item.id);
-    for (const item of group) process(item);
+    for (const item of group) process(item, action);
     update();
   }
 
   function undo() {
-    const group = history.pop();
-    if (!group) return;
-    for (const item of group) restore(item);
+    const action = history.pop();
+    if (!action) return;
+    sound?.cancel(action.token);
+    sound?.reopen();
+    for (const item of action.group) restore(item);
     lastAction = -Infinity;
     update();
   }
 
   function reset() {
-    for (const group of history.splice(0)) for (const item of group) restore(item);
+    sound?.activate();
+    for (const action of history.splice(0)) {
+      sound?.cancel(action.token);
+      for (const item of action.group) restore(item);
+    }
+    sound?.restart();
     plan = makeBreathPlan(game);
     lastAction = -Infinity;
     paused = false;
@@ -198,11 +221,12 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   }
 
   stage.addEventListener('click', event => {
+    sound?.activate();
     if (objectMode) advance(event.target.closest('[data-piece]')?.dataset.piece);
-    else if (fieldMode || event.target.closest('[data-breath-trigger]')) advance();
+    else if (fieldMode || event.target.closest('[data-breath-trigger]')) advance(undefined, !!event.target.closest('[data-breath-trigger]'));
   });
-  undoButton.addEventListener('click', undo);
-  restart.addEventListener('click', reset);
+  undoButton.addEventListener('click', () => { undo(); sound?.event('button'); });
+  restart.addEventListener('click', () => { reset(); sound?.event('button'); });
   document.addEventListener('keydown', event => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
       event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false])')) return;

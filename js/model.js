@@ -1,3 +1,4 @@
+import { defaultAudio, defaultCue } from './audio.js';
 import { defaultBreath } from './breath.js';
 
 export const formats = {
@@ -29,13 +30,13 @@ export function createElement(type) {
 export function createGame() {
   return {
     schemaVersion: 1, id: crypto.randomUUID(), title: 'Новая игра', format: '16:9',
-    background: 'meadow', elements: [], breath: structuredClone(defaultBreath), updatedAt: null
+    background: 'meadow', elements: [], breath: structuredClone(defaultBreath), audio: structuredClone({ ...defaultAudio, events: { breath: { ...defaultCue, ref: 'builtin:breath-short' } } }), updatedAt: null
   };
 }
 
 export function demoGame() {
   const element = { ...createElement('dynamic'), id: 'demo-kite', x: 62, y: 38, exit: 'fade' };
-  const { breath, ...base } = createGame();
+  const { breath, audio, ...base } = createGame();
   return {
     ...base, id: 'demo', title: 'Воздушный змей', elements: [element]
   };

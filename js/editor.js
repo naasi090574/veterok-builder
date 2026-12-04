@@ -1,3 +1,7 @@
+import { audioSettings, defaultCue, removeSound } from './audio.js';
+import { createAudioEngine } from './audio-engine.js';
+import { audioCatalog, inspectAudio, saveAudio } from './audio-store.js';
+import { audioPanel } from './audio-panel.js';
 import { emptyHistory, recordHistory, travelHistory } from './project-history.js';
 import { historyPanel } from './history-panel.js';
 import { breathSettings, orderedBreath } from './breath.js';
@@ -32,6 +36,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   let dialog;
   let importing = false;
   let category = 'background';
+  let catalog = [];
+  let audioPreview;
+  let audioIndex = 1;
+  const audioOpen = new Set(['library', 'events']);
   let status = '';
   let left = true;
   let right = true;
@@ -157,6 +165,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       backups = [];
       inputField = inputBase = null;
       category = 'background';
+      audioIndex = 1;
+      stopAudioPreview();
       loadDynamics();
       status = '';
       autosave.save(game);
@@ -204,6 +214,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   function travel(target) {
     const restored = travelHistory(game, timeline, target);
     if (!restored) return;
+    stopAudioPreview();
     ({ game, history: timeline } = restored);
     selected = new Set(restored.selected);
     inputField = inputBase = null;
@@ -232,7 +243,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   }
 
   function library() {
-    const options = category === 'breath' ? '' : category === 'background'
+    const options = category === 'breath' || (category === 'sound' && game.breath) ? '' : category === 'background'
       ? Object.entries(backgrounds).map(([id, label]) => `<button data-background="${id}" aria-pressed="${game.background === id}" type="button"><i class="swatch ${id}"></i>${label}</button>`).join('')
       : `<button data-action="add" type="button">${icon('plus', 16)} ${categories[category].sample}</button>`;
     return `<aside class="editor-panel library" aria-label="Материалы редактора">
@@ -242,6 +253,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         <button class="breath-nav" data-category="breath" aria-pressed="${category === 'breath'}" type="button">${icon('wind', 17)}Механика выдохов</button>
       </div>
       ${category === 'breath' ? breathPanel(game, selected) : `<div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div>
+        ${category === 'sound' ? '<p>Загрузка, прослушивание и назначение звуков находятся в разделе «Звуки» под игровым полем.</p>' : ''}
         ${imageOptions(category, game.backdrop)}</div>`}
       ${layers(game.elements, selected, multi)}
     </aside>`;
@@ -411,6 +423,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           ${!right ? '<button class="button secondary" data-action="right">Настройки</button>' : ''}</div></div>
           <div class="canvas-stage">${canvasView()}</div>
           <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p><p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
+          ${category === 'sound' ? audioPanel(game, selected, catalog, audioOpen, audioIndex) : ''}
           ${populationPanel(game, population, populationOpen)}
           ${motionPanel(motionForm, motionOpen, drawingArea, game.elements.some(item => selected.has(item.id) && isDynamic(item)))}
         </section>
@@ -450,9 +463,119 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     } finally { importing = false; }
   }
 
+  function changeAudio(update, label, refresh = true, field = null) {
+    apply(draft => {
+      draft.audio = audioSettings(draft);
+      update(draft, draft.audio);
+    }, refresh, field, label);
+  }
+
+  async function refreshAudioCatalog() {
+    try {
+      catalog = await audioCatalog();
+      if (current && category === 'sound' && !importing) render();
+    } catch { /* The built-in library is still available. */ }
+  }
+
+  async function importSounds(files, replacing) {
+    if (!files.length || importing) return;
+    importing = true;
+    const records = [];
+    const failed = [];
+    try {
+      for (const file of replacing ? files.slice(0, 1) : files) {
+        try { records.push(await inspectAudio(file)); }
+        catch (error) { failed.push(`${file.name}: ${error.message}`); }
+      }
+      if (records.length) {
+        await saveAudio(records);
+        if (!current) return;
+        stopAudioPreview();
+        const metadata = records.map(({ blob, ...record }) => record);
+        changeAudio((draft, config) => {
+          if (replacing) {
+            const previous = config.library.find(sound => sound.id === replacing);
+            if (previous) config.library = config.library.map(sound => sound.id === replacing
+              ? { ...metadata[0], id: replacing, name: previous.name } : sound);
+          } else config.library.push(...metadata.map(sound => ({ ...sound, id: crypto.randomUUID() })));
+        }, replacing ? 'Замена аудиофайла' : 'Загрузка звуков');
+        catalog = await audioCatalog();
+      }
+      status = failed.join(' ') || `Звуков загружено: ${records.length}.`;
+    } catch {
+      status = 'Не удалось сохранить аудиофайлы.';
+    } finally {
+      importing = false;
+      if (current) render();
+    }
+  }
+
+  function stopAudioPreview() {
+    audioPreview?.close();
+    audioPreview = undefined;
+  }
+
+  function listen(ref) {
+    stopAudioPreview();
+    const preview = createAudioEngine({ library: audioSettings(game).library, volumes: { master: 55, action: 80 },
+      onError: () => {
+        if (current) root.querySelector('[data-editor-status]').textContent = 'Не удалось прослушать звук.';
+      }
+    });
+    audioPreview = preview;
+    preview.unlock().then(ready => {
+      if (ready && audioPreview === preview) preview.play(ref);
+    });
+  }
+
+  function applyAudioCue(button, action) {
+    const fieldset = button.closest('[data-cue]');
+    const value = key => fieldset.querySelector(`[data-cue-field="${key}"]`);
+    if (!value('delay').reportValidity()) return;
+    const ref = value('ref').value;
+    const cue = { ref, timing: value('timing').value, delay: value('delay').valueAsNumber || 0, voice: value('voice').checked };
+    changeAudio((draft, config) => {
+      if (action === 'audio-apply-breath') {
+        if (ref === '@inherit') delete config.breaths[audioIndex];
+        else config.breaths[audioIndex] = cue;
+      } else {
+        for (const item of draft.elements) {
+          if (!isDynamic(item) || (action === 'audio-apply-selected' && !selected.has(item.id))) continue;
+          if (ref === '@inherit') delete item.audioCue;
+          else item.audioCue = { ...cue };
+        }
+      }
+    }, action === 'audio-apply-breath' ? 'Звук отдельного выдоха' : 'Назначение звуков объектам');
+  }
+
+  function editAudioField(field) {
+    if (!field.checkValidity()) return;
+    const { audioEvent, audioKey, audioSetting, audioButton, audioMusic, audioName } = field.dataset;
+    const value = field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value;
+    if (field.type === 'number' && !Number.isFinite(value)) return;
+    changeAudio((draft, config) => {
+      if (audioEvent) {
+        if (value === '@inherit') delete config.events[audioEvent];
+        else config.events[audioEvent] = { ...defaultCue, ...config.events[audioEvent], [audioKey]: value };
+      } else if (audioSetting) config[audioSetting] = value;
+      else if (audioButton) config.button[audioButton] = value;
+      else if (audioMusic) config.music[audioMusic] = value;
+      else if (audioName) {
+        const sound = config.library.find(item => item.id === audioName);
+        if (sound && value.trim()) config.library = config.library.map(item => item.id === audioName ? { ...item, name: value.trim() } : item);
+      }
+    }, audioName ? 'Переименование звука' : 'Настройки звука');
+  }
+
   async function click(event) {
     const button = event.target.closest('button');
     if (!button || !game || protecting) return;
+    if (button.dataset.audioPreview) { listen(button.dataset.audioPreview); return; }
+    if (button.dataset.audioRemove) {
+      stopAudioPreview();
+      changeAudio(draft => removeSound(draft, button.dataset.audioRemove), 'Удаление звука');
+      return;
+    }
     if (button.dataset.historyIndex !== undefined) {
       travel(Number(button.dataset.historyIndex));
       return;
@@ -504,9 +627,21 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       apply(draft => { draft.background = background; delete draft.backdrop; }, true, null, 'Выбор фона');
     } else if (button.dataset.category) {
       category = button.dataset.category;
+      if (category !== 'sound') stopAudioPreview();
       render();
+      if (category === 'sound') refreshAudioCatalog();
     } else {
       switch (action) {
+        case 'audio-stop': stopAudioPreview(); break;
+        case 'audio-reuse': {
+          const asset = root.querySelector('[data-audio-reuse]')?.value;
+          const item = catalog.find(sound => sound.asset === asset);
+          if (item) changeAudio((draft, config) => { config.library.push({ ...item, id: crypto.randomUUID() }); }, 'Добавление сохранённого звука');
+          break;
+        }
+        case 'audio-apply-selected':
+        case 'audio-apply-all':
+        case 'audio-apply-breath': applyAudioCue(button, action); break;
         case 'breath-enable': changeBreath(() => {}); break;
         case 'breath-toggle-selected':
           changeBreath(draft => {
@@ -629,6 +764,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
               delete draft.motionDefaults;
               delete draft.population;
               if (draft.breath) draft.breath = initialGame.breath;
+              if (draft.audio) draft.audio = { ...initialGame.audio, library: draft.audio.library };
               for (const item of draft.elements) {
                 const { size, rotation, opacity, motion, breaths, exit } = createElement(item.type);
                 Object.assign(item, { size, rotation, opacity, motion, breaths, exit, flipX: false, flipY: false, hidden: false, locked: false });
@@ -636,6 +772,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
                 delete item.breathGroup;
                 delete item.breathEnabled;
                 delete item.breathExit;
+                delete item.audioCue;
               }
               loadDynamics();
             }, true, null, 'Сброс настроек');
@@ -712,7 +849,17 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function change(event) {
     const field = event.target;
-    if (field.dataset.breathUpload) {
+    if (field.dataset.audioUpload) {
+      importSounds([...field.files], field.dataset.id);
+      field.value = '';
+    } else if (field.hasAttribute('data-audio-breath-index')) {
+      if (field.value && field.checkValidity()) audioIndex = field.valueAsNumber;
+      render();
+    } else if (field.dataset.audioVolume) {
+      inputField = inputBase = null;
+    } else if (field.matches('[data-audio-event], [data-audio-setting], [data-audio-button], [data-audio-music], [data-audio-name]')) {
+      editAudioField(field);
+    } else if (field.dataset.breathUpload) {
       importBreathAsset(field.files[0], field.dataset.breathUpload);
       field.value = '';
     } else if (field.dataset.breath || field.dataset.exit) {
@@ -806,6 +953,11 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function input(event) {
     const field = event.target;
+    if (field.dataset.audioVolume) {
+      changeAudio((draft, config) => { config.volumes[field.dataset.audioVolume] = field.valueAsNumber; },
+        'Изменение громкости', false, field);
+      field.nextElementSibling.textContent = `${field.value}%`;
+    }
     if (field.matches('input[type=range][data-kinetics]')) updateMotionField(field);
     if (field.matches('input[data-title], input[data-property], input[data-background-scale]')) updateField(field, true);
   }
@@ -813,6 +965,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   function toggle(event) {
     const panel = event.target;
     if (!root.contains(panel)) return;
+    if (panel.dataset.audioSection) {
+      if (panel.open) audioOpen.add(panel.dataset.audioSection);
+      else audioOpen.delete(panel.dataset.audioSection);
+    }
     if (panel.dataset.dynamicsPanel === 'population') populationOpen = panel.open;
     if (panel.dataset.dynamicsPanel === 'motion' && motionOpen !== panel.open) {
       motionOpen = panel.open;
@@ -864,7 +1020,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   function shortcuts(event) {
     if (!game || protecting || dialog?.open || event.altKey || !(event.ctrlKey || event.metaKey)) return;
     const field = event.target.closest?.('input, textarea, select, [contenteditable]');
-    if (field && !field.matches('[data-title], [data-property], [data-background-scale], [data-breath], [data-exit], [data-population], [data-color], [data-fit], [data-game]')) return;
+    if (field && !field.matches('[data-title], [data-property], [data-background-scale], [data-breath], [data-exit], [data-population], [data-audio-volume], [data-audio-name], [data-color], [data-fit], [data-game]')) return;
     if (event.code !== 'KeyZ' && event.code !== 'KeyY') return;
     event.preventDefault();
     travel(timeline.cursor + (event.code === 'KeyY' || event.shiftKey ? 1 : -1));
@@ -882,6 +1038,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   load();
   return () => {
     current = false;
+    stopAudioPreview();
     window.removeEventListener('beforeunload', beforeUnload);
     window.removeEventListener('keydown', shortcuts);
     dialog?.close();

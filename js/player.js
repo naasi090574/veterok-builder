@@ -1,3 +1,4 @@
+import { gameAudio } from './game-audio.js';
 import { startBreathGame } from './breath-player.js';
 import { animateMotion } from './motion.js';
 import { prepareImages } from './images.js';
@@ -34,13 +35,17 @@ function start() {
     <div class="player-controls">
       <p>Зафиксируйте выдох кнопкой после упражнения.</p>
       <div class="row"><button class="button primary" data-breath>${icon('wind', 19)} Отметить выдох</button><button class="button secondary" data-reset>Начать заново</button></div>
-      <p role="status" data-progress>Выдохи: 0 из ${target}</p>
+      <p data-audio-status aria-live="polite"></p><p role="status" data-progress>Выдохи: 0 из ${target}</p>
     </div>`;
   const breath = root.querySelector('[data-breath]');
   const progress = root.querySelector('[data-progress]');
   const pieces = new Map([...root.querySelectorAll('[data-piece]')].map(piece => [piece.dataset.piece, piece]));
 
-  const motion = animateMotion(root.querySelector('.scene'), game.elements, pieces, game.motionDefaults);
+  const stage = root.querySelector('.scene');
+  const motion = animateMotion(stage, game.elements, pieces, game.motionDefaults);
+  const sound = game.audio ? gameAudio(game, stage, root.querySelector('[data-audio-status]')) : null;
+  const tokens = [];
+  if (sound) stage.addEventListener('click', () => sound.activate());
 
   function update() {
     for (const element of reactive) {
@@ -64,7 +69,17 @@ function start() {
     if (count >= target) return;
     count += 1;
     update();
-    if (game.elements.some(element => element.type === 'sound') && readLocal('settings', {}).sound !== false && window.AudioContext) {
+    if (sound) {
+      sound.activate();
+      const cohort = reactive.filter(item => item.type === 'dynamic' && pieces.has(item.id));
+      const token = sound.action(cohort, count, false, false);
+      tokens.push(token);
+      sound.event('button', token);
+      setTimeout(() => {
+        sound.end(token);
+        if (count === target && tokens.at(-1) === token) sound.complete();
+      }, 450);
+    } else if (game.elements.some(element => element.type === 'sound') && readLocal('settings', {}).sound !== false && window.AudioContext) {
       audio ??= new AudioContext();
       const tone = audio.createOscillator();
       const volume = audio.createGain();
@@ -80,6 +95,12 @@ function start() {
 
   breath.addEventListener('click', advance);
   for (const element of game.elements.filter(item => item.type === 'button')) pieces.get(element.id)?.addEventListener('click', advance);
-  root.querySelector('[data-reset]').addEventListener('click', () => { count = 0; motion.reset(); update(); breath.focus(); });
+  root.querySelector('[data-reset]').addEventListener('click', () => {
+    sound?.activate();
+    for (const token of tokens.splice(0)) sound?.cancel(token);
+    sound?.restart();
+    sound?.event('button');
+    count = 0; motion.reset(); update(); breath.focus();
+  });
   update();
 }
