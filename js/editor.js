@@ -1,3 +1,6 @@
+import { inheritedMotion, isDynamic, makeCopies, motionDefaults, populationDefaults, positionIn, resolveArea } from './dynamics.js';
+import { areaOverlay, motionPanel, populationPanel } from './dynamics-panel.js';
+import { bindMotionArea } from './motion-area.js';
 import { normalizeRotation } from './rotation.js';
 import { createAutosave } from './autosave.js';
 import { prepareImages, readImage, saveImages } from './images.js';
@@ -35,6 +38,11 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   });
   let inputField;
   let starting = false;
+  let population = { ...populationDefaults };
+  let motionForm = structuredClone(motionDefaults);
+  let populationOpen = false;
+  let motionOpen = false;
+  let drawingArea = false;
   const undo = [];
   const redo = [];
 
@@ -83,6 +91,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     await prepareImages([game]).catch(() => { status = 'Не удалось прочитать изображения черновика.'; });
     if (!current) return;
     if (game.elements.length) selected.add(game.elements[0].id);
+    loadDynamics();
     if (objectCategory(game.editorCollection)) category = game.editorCollection;
     render();
     if (objectCategory(game.editorCollection)) openCollection(game.editorCollection);
@@ -115,6 +124,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       undo.length = 0;
       redo.length = 0;
       category = 'background';
+      loadDynamics();
       status = '';
       autosave.save(game);
       identify();
@@ -151,6 +161,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     if (collection) game.editorCollection = collection;
     else delete game.editorCollection;
     inputField = null;
+    loadDynamics();
     status = '';
     autosave.save(game);
     render();
@@ -198,7 +209,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       </div>` : ''}
       ${operations}</fieldset></div>
       <div class="panel-section"><fieldset class="object-fields" ${canEdit ? '' : 'disabled'}><legend>Поведение</legend>
-      ${select('Движение', 'motion', element.motion, { none: 'Нет', rise: 'Вверх', right: 'Вправо' })}
+      ${element.kinetics || !isDynamic(element) ? '' : select('Движение по выдоху', 'motion', element.motion, { none: 'Нет', rise: 'Вверх', right: 'Вправо' })}
       ${control('Механика выдохов · количество', 'breaths', element.breaths, 1, 20)}
       ${select('Анимация исчезновения', 'exit', element.exit, { none: 'Нет', fade: 'Плавное исчезновение' })}
       <button class="button danger" data-action="remove">${icon('trash', 16)} ${multiple ? 'Удалить выбранные' : 'Удалить элемент'}</button></fieldset></div>` :
@@ -211,6 +222,84 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     return game.elements.find(item => selected.has(item.id) && !item.locked && objectCategory(item.type)) ??
       game.elements.find(item => selected.has(item.id) && !item.locked) ??
       game.elements.find(item => selected.has(item.id));
+  }
+
+  function loadMotionForm() {
+    const item = game.elements.find(element => selected.has(element.id) && isDynamic(element));
+    motionForm = structuredClone({ ...motionDefaults, ...(item?.kinetics ?? game.motionDefaults) });
+    drawingArea = false;
+  }
+
+  function loadDynamics() {
+    population = { ...populationDefaults, ...game.population,
+      sources: game.population?.sources ?? [...new Map(game.elements.filter(isDynamic)
+        .map(item => [item.asset ?? 'sample', item.id])).values()] };
+    loadMotionForm();
+  }
+
+  function canvasView() {
+    const overlay = motionOpen ? areaOverlay(resolveArea(motionForm, game.motionDefaults), drawingArea) : '';
+    return scene(game, { editor: true, selected, overlay });
+  }
+
+  function updatePopulation(action) {
+    const moving = game.elements.filter(isDynamic);
+    if (action === 'populate' && population.count > moving.length &&
+        !moving.some(item => population.sources.includes(item.id))) {
+      status = 'Выберите хотя бы одно изображение для размножения.';
+      render();
+      return;
+    }
+    const removeCount = action === 'populate' ? Math.max(0, moving.length - population.count) : 0;
+    const sourceIds = new Set(population.sources);
+    const candidates = moving.filter(item => !item.locked).reverse().sort((a, b) => Number(sourceIds.has(a.id)) - Number(sourceIds.has(b.id)));
+    if (removeCount > candidates.length) {
+      status = 'Сначала открепите часть объектов: закреплённые слои сохраняются.';
+      render();
+      return;
+    }
+    if (removeCount && !confirm(`Уменьшить количество? Будет удалено динамических объектов: ${removeCount}. Действие можно отменить.`)) return;
+    apply(draft => {
+      if (action === 'populate') {
+        const remove = new Set(candidates.slice(0, removeCount).map(item => item.id));
+        draft.elements = draft.elements.filter(item => !remove.has(item.id));
+        const copies = makeCopies(draft, population, Math.max(0, population.count - moving.length));
+        draft.elements.push(...copies);
+        if (copies.length) selected = new Set(copies.map(item => item.id));
+        else selected = new Set([...selected].filter(id => !remove.has(id)));
+        population.sources = population.sources.filter(id => !remove.has(id));
+      } else {
+        for (const item of moving.filter(element => !element.locked)) {
+          if (action === 'shuffle') Object.assign(item, positionIn(resolveArea(item.kinetics, draft.motionDefaults)));
+          else {
+            item.size = Math.min(100, Math.max(5, Math.round(population.size * (1 + (2 * Math.random() - 1) * population.spread / 100))));
+            if (population.randomAngle) item.rotation = Math.round(Math.random() * 359);
+          }
+        }
+      }
+      draft.population = structuredClone(population);
+    });
+  }
+
+  function updateMotion(action) {
+    const all = action === 'apply-motion-all' || (action === 'reset-motion' && !game.elements.some(item => selected.has(item.id) && isDynamic(item)));
+    const settings = action === 'reset-motion' ? structuredClone(motionDefaults) : structuredClone(motionForm);
+    drawingArea = false;
+    apply(draft => {
+      if (all) {
+        const keepArea = action !== 'reset-motion' && settings.area === 'shared';
+        draft.motionDefaults = { ...settings,
+          area: settings.area === 'shared' ? (keepArea ? draft.motionDefaults?.area ?? 'full' : 'full') : settings.area,
+          rect: keepArea ? draft.motionDefaults?.rect ?? settings.rect : settings.rect };
+      }
+      for (const item of draft.elements) {
+        if (isDynamic(item) && (all || selected.has(item.id))) {
+          item.kinetics = structuredClone(all ? { ...settings, area: 'shared' } : settings);
+        }
+      }
+    });
+    if (action === 'reset-motion') loadMotionForm();
+    render();
   }
 
   function render() {
@@ -240,9 +329,12 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         <section class="canvas card">
           <div class="canvas-heading"><div class="row">${!left ? '<button class="button secondary" data-action="left">Материалы</button>' : ''}<h2>Игровое поле</h2></div>
           <div class="row">${select('Формат', 'format', game.format, Object.fromEntries(Object.keys(formats).map(key => [key, key])), 'data-game')}
+          ${drawingArea ? '<button class="button secondary" data-action="draw-motion-area">Готово</button>' : ''}
           ${!right ? '<button class="button secondary" data-action="right">Настройки</button>' : ''}</div></div>
-          <div class="canvas-stage">${scene(game, { editor: true, selected })}</div>
+          <div class="canvas-stage">${canvasView()}</div>
           <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p><p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
+          ${populationPanel(game, population, populationOpen)}
+          ${motionPanel(motionForm, motionOpen, drawingArea, game.elements.some(item => selected.has(item.id) && isDynamic(item)))}
         </section>
         ${right ? inspector(element) : ''}
       </div>`;
@@ -255,6 +347,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     const { piece, background, action, layer, id } = button.dataset;
     if (layer === 'rename') {
       selected = new Set([id]);
+      loadMotionForm();
       right = true;
       render();
       const name = root.querySelector('[data-property=text]');
@@ -278,6 +371,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         if (selected.has(piece)) selected.delete(piece);
         else selected.add(piece);
       } else selected = new Set([piece]);
+      loadMotionForm();
       render();
     } else if (background) {
       apply(draft => { draft.background = background; delete draft.backdrop; });
@@ -286,12 +380,28 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       render();
     } else {
       switch (action) {
+        case 'populate':
+        case 'shuffle':
+        case 'resize-population':
+          updatePopulation(action);
+          break;
+        case 'apply-motion-selected':
+        case 'apply-motion-all':
+        case 'reset-motion':
+          updateMotion(action);
+          break;
+        case 'draw-motion-area':
+          drawingArea = !drawingArea;
+          render();
+          if (drawingArea) root.querySelector('.canvas-stage').scrollIntoView({ block: 'center' });
+          break;
         case 'left': left = !left; render(); break;
         case 'right': right = !right; render(); break;
         case 'undo': travel(undo, redo); break;
         case 'redo': travel(redo, undo); break;
         case 'add': {
-          const element = createElement(category);
+          const element = { ...createElement(category), ...(category === 'dynamic' ? inheritedMotion(game) : {}) };
+          if (category === 'dynamic' && !population.sources.length) population.sources = [element.id];
           apply(draft => {
             selected = new Set([element.id]);
             draft.elements.push(element);
@@ -394,9 +504,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         if (element) element.asset = assets[0].asset;
       } else {
         const items = assets.map(({ asset, name }, index) => ({
-          ...createElement(type), asset, text: name.slice(0, 120), x: 40 + index % 5 * 5, y: 38 + Math.floor(index / 5) % 5 * 6
+          ...createElement(type), ...(type === 'dynamic' ? inheritedMotion(draft) : {}), asset, text: name.slice(0, 120), x: 40 + index % 5 * 5, y: 38 + Math.floor(index / 5) % 5 * 6
         }));
         selected = new Set(items.map(item => item.id));
+        if (type === 'dynamic' && !draft.population) population.sources.push(...selected);
         draft.elements.push(...items);
       }
     });
@@ -429,7 +540,27 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function change(event) {
     const field = event.target;
-    if (field.dataset.upload) {
+    if (field.dataset.source) {
+      const sources = new Set(population.sources);
+      if (field.checked) sources.add(field.dataset.source);
+      else sources.delete(field.dataset.source);
+      population.sources = [...sources];
+      apply(draft => { draft.population = structuredClone(population); }, false);
+    } else if (field.dataset.population) {
+      if (!field.checkValidity() || (field.type === 'number' && !field.value)) {
+        field.value = population[field.dataset.population];
+        return;
+      }
+      population[field.dataset.population] = field.type === 'checkbox' ? field.checked :
+        field.type === 'number' ? field.valueAsNumber : field.value;
+      apply(draft => { draft.population = structuredClone(population); }, false);
+    } else if (field.dataset.kinetics) {
+      updateMotionField(field);
+      if (field.dataset.kinetics === 'area') {
+        drawingArea = false;
+        render();
+      }
+    } else if (field.dataset.upload) {
       importFiles([...field.files], field.dataset.upload);
       field.value = '';
     } else if (field.hasAttribute('data-multi')) {
@@ -446,7 +577,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     } else if (field.hasAttribute('data-background-scale')) {
       if (field.value && field.checkValidity()) apply(draft => { draft.backdrop.scale = field.valueAsNumber; }, !typing, typing ? field : null);
       else if (!typing) field.value = game.backdrop.scale ?? 100;
-      if (typing) root.querySelector('.canvas-stage').innerHTML = scene(game, { editor: true, selected });
+      if (typing) root.querySelector('.canvas-stage').innerHTML = canvasView();
     } else if (field.hasAttribute('data-fit')) {
       apply(draft => { draft.backdrop.fit = field.value; });
     } else if (field.matches('[data-title]')) {
@@ -462,7 +593,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       if (field.checkValidity() && (field.type !== 'number' || field.value !== '')) {
         const value = field.type === 'number' ? field.valueAsNumber : field.value.trim() || categories[element.type].sample;
         editSelected(item => { item[key] = value; }, false, key === 'text', typing ? field : null);
-        root.querySelector('.canvas-stage').innerHTML = scene(game, { editor: true, selected });
+        root.querySelector('.canvas-stage').innerHTML = canvasView();
         const label = [...root.querySelectorAll('.layer-list [data-piece]')].find(button => button.dataset.piece === element.id);
         if (label && key === 'text') {
           label.textContent = element.text;
@@ -476,9 +607,30 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     }
   }
 
+  function updateMotionField(field) {
+    const key = field.dataset.kinetics;
+    if (!field.checkValidity() || (field.type === 'number' && !field.value)) return;
+    motionForm[key] = field.type === 'checkbox' ? field.checked : ['number', 'range'].includes(field.type) ? field.valueAsNumber : field.value;
+    for (const paired of root.querySelectorAll(`input[data-kinetics="${key}"]`)) {
+      if (paired !== field) paired.value = motionForm[key];
+    }
+  }
+
   function input(event) {
     const field = event.target;
+    if (field.matches('input[type=range][data-kinetics]')) updateMotionField(field);
     if (field.matches('input[data-title], input[data-property], input[data-background-scale]')) updateField(field, true);
+  }
+
+  function toggle(event) {
+    const panel = event.target;
+    if (!root.contains(panel)) return;
+    if (panel.dataset.dynamicsPanel === 'population') populationOpen = panel.open;
+    if (panel.dataset.dynamicsPanel === 'motion' && motionOpen !== panel.open) {
+      motionOpen = panel.open;
+      if (!motionOpen) drawingArea = false;
+      root.querySelector('.canvas-stage').innerHTML = canvasView();
+    }
   }
 
   function dropTarget(event) {
@@ -505,6 +657,12 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     importFiles([...event.dataTransfer.files], target.dataset.drop ?? (objectCategory(category) ? category : 'dynamic'));
   }
 
+  const detachArea = bindMotionArea(root, () => motionForm.rect, rect => {
+    motionForm.rect = rect;
+    const frame = root.querySelector('.motion-area-rect');
+    if (frame) Object.assign(frame.style, { left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%` });
+  });
+  root.addEventListener('toggle', toggle, true);
   const detachManipulation = bindManipulation(root, () => game?.elements ?? [], () => selected, (id, changes) => {
     if (!selected.has(id)) selected = new Set([id]);
     const updates = new Map(changes.map(item => [item.id, item]));
@@ -527,6 +685,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     current = false;
     window.removeEventListener('beforeunload', beforeUnload);
     dialog?.close();
+    detachArea();
+    root.removeEventListener('toggle', toggle, true);
     detachManipulation();
     for (const [type, handler] of Object.entries(listeners)) root.removeEventListener(type, handler);
   };

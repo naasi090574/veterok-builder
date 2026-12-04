@@ -1,3 +1,4 @@
+import { animateMotion } from './motion.js';
 import { prepareImages } from './images.js';
 import { demoGame } from './model.js';
 import { games, getPreview, readLocal } from './storage.js';
@@ -37,6 +38,8 @@ function start() {
   const progress = root.querySelector('[data-progress]');
   const pieces = new Map([...root.querySelectorAll('[data-piece]')].map(piece => [piece.dataset.piece, piece]));
 
+  const resetMotion = animateMotion(root.querySelector('.scene'), game.elements, pieces, game.motionDefaults);
+
   function update() {
     for (const element of reactive) {
       const piece = pieces.get(element.id);
@@ -44,8 +47,10 @@ function start() {
       const ratio = Math.min(count / element.breaths, 1);
       const offsets = { none: ['0%', '0%'], rise: ['0%', `-${ratio * 120}%`], right: [`${ratio * 120}%`, '0%'] };
       const [x, y] = offsets[element.motion] ?? offsets.none;
-      piece.style.setProperty('--dx', x);
-      piece.style.setProperty('--dy', y);
+      if (element.type === 'dynamic' && !element.kinetics) {
+        piece.style.setProperty('--dx', x);
+        piece.style.setProperty('--dy', y);
+      }
       piece.classList.toggle('faded', element.exit === 'fade' && ratio === 1);
       if (element.type === 'reward') piece.hidden = ratio < 1;
     }
@@ -73,6 +78,6 @@ function start() {
 
   breath.addEventListener('click', advance);
   for (const element of game.elements.filter(item => item.type === 'button')) pieces.get(element.id)?.addEventListener('click', advance);
-  root.querySelector('[data-reset]').addEventListener('click', () => { count = 0; update(); breath.focus(); });
+  root.querySelector('[data-reset]').addEventListener('click', () => { count = 0; resetMotion(); update(); breath.focus(); });
   update();
 }

@@ -23,7 +23,7 @@ export function pieceStyle(element) {
   return `--x:${Number(element.x)}%;--y:${Number(element.y)}%;--size:${Number(element.size)}%;--rotation:${Number(element.rotation)}deg;--opacity:${Number(element.opacity) / 100};--flip-x:${element.flipX ? -1 : 1};--flip-y:${element.flipY ? -1 : 1}`;
 }
 
-export function scene(game, { selected, editor = false, interactive = false } = {}) {
+export function scene(game, { selected, editor = false, interactive = false, overlay = '' } = {}) {
   const [width, height] = formats[game.format] ?? formats['16:9'];
   const visible = game.elements.filter(element => !element.hidden && (editor || element.type !== 'sound'));
   const isSelected = element => selected instanceof Set ? selected.has(element.id) : selected === element.id;
@@ -45,6 +45,6 @@ export function scene(game, { selected, editor = false, interactive = false } = 
   const background = backdrop?.kind === 'image' ? `<img class="scene-background" alt="" draggable="false" src="${escape(imageUrl(backdrop.asset))}" style="object-fit:${fit};transform:scale(${scale})">` : '';
   const scenery = backdrop ? '' : '<i class="scenery sun"></i><i class="scenery hill hill-back"></i><i class="scenery hill hill-front"></i><i class="scenery wind-line"></i>';
   return `<div class="scene scene-${backdrop ? 'custom' : escape(game.background)}" style="--ratio:${width}/${height};--scene-width:${width / height * 65}vh;--backdrop:${color}">
-    ${scenery}${background}${elements}${rotateHandles}
+    ${scenery}${background}${elements}${rotateHandles}${overlay}
   </div>`;
 }
