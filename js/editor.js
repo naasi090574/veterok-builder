@@ -109,6 +109,7 @@ export function mountEditor(root, routeId) {
     root.innerHTML = `
       <div class="editor-toolbar">
         <a class="icon-button" href="#games" aria-label="Назад к списку игр" title="Назад">${icon('back')}</a>
+        <a class="button secondary" href="https://naasi090574.github.io/logoped-studio/">Все конструкторы</a>
         <input class="game-title" aria-label="Название игры" data-title maxlength="100" value="${escape(game.title)}">
         <div class="toolbar-actions">
           <button class="icon-button" data-action="undo" aria-label="Отменить действие" title="Отменить действие" ${undo.length ? '' : 'disabled'}>${icon('undo', 18)}</button>
