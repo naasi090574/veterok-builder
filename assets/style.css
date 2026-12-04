@@ -22,11 +22,12 @@ svg { flex-shrink: 0; vertical-align: middle; }
 [hidden] { display: none !important; }
 .layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100dvh; }
 .sidebar { background: white; border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 26px 18px 22px; position: sticky; top: 0; height: 100dvh; overflow: auto; }
-.brand { display: flex; align-items: center; gap: 12px; margin: 0 7px 40px; }
+.brand { display: flex; align-items: center; gap: 12px; margin: 0 7px 16px; }
 .brand-icon, .tile-icon, .avatar, .side-demo-icon { display: grid; place-items: center; flex-shrink: 0; }
 .brand-icon { width: 43px; height: 43px; border-radius: 13px; background: #096f5e; color: white; }
 .brand strong { font-size: 21px; line-height: 1.12; letter-spacing: -.5px; }
 .brand small { display: block; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0; margin-top: 5px; }
+.sidebar .studio-return { margin: 0 7px 24px; color: var(--green); background: var(--mint); justify-content: flex-start; }
 .sidebar nav p { margin: 0 12px 9px; font-size: 10px; font-weight: 750; letter-spacing: .12em; color: #5e7776; }
 .sidebar nav p:not(:first-child) { margin-top: 28px; }
 .sidebar nav a { min-height: 46px; display: flex; align-items: center; gap: 12px; padding: 9px 12px; color: #425e5e; font-size: 14px; font-weight: 600; border-radius: 9px; margin-bottom: 3px; }
