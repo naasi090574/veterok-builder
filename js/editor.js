@@ -1,3 +1,7 @@
+import { prepareImages, readImage, saveImages } from './images.js';
+import { collectionDialog } from './collection.js';
+import { bindManipulation } from './manipulation.js';
+import { imageOptions, layers, objectCategory, uploadControl } from './editor-images.js';
 import { icon } from './icons.js';
 import { backgrounds, categories, createElement, createGame, demoGame, formats } from './model.js';
 import { escape, scene } from './scene.js';
@@ -14,7 +18,10 @@ function select(label, key, value, options, attribute = 'data-property') {
 
 export function mountEditor(root, routeId) {
   let game;
-  let selected;
+  let selected = new Set();
+  let multi = false;
+  let dialog;
+  let importing = false;
   let category = 'background';
   let status = '';
   let left = true;
@@ -43,16 +50,18 @@ export function mountEditor(root, routeId) {
       root.innerHTML = '<div class="content"><h1>Игра не найдена</h1><a class="button secondary" href="#games">Мои игры</a></div>';
       return;
     }
-    selected = game.elements[0]?.id;
+    await prepareImages([game]).catch(() => { status = 'Не удалось прочитать изображения черновика.'; });
+    if (game.elements.length) selected.add(game.elements[0].id);
     savedSnapshot = game.updatedAt ? JSON.stringify(await games.get(game.id)) : JSON.stringify(game);
     if (current) render();
   }
 
   function apply(change, refresh = true) {
-    const previous = structuredClone(game);
+    const previous = { game: structuredClone(game), selected: new Set(selected) };
     change(game);
-    if (JSON.stringify(previous) === JSON.stringify(game)) return;
+    if (JSON.stringify(previous.game) === JSON.stringify(game)) return;
     undo.push(previous);
+    if (undo.length > 100) undo.shift();
     redo.length = 0;
     status = '';
     if (refresh) {
@@ -66,8 +75,8 @@ export function mountEditor(root, routeId) {
 
   function travel(from, to) {
     if (!from.length) return;
-    to.push(game);
-    game = from.pop();
+    to.push({ game, selected: new Set(selected) });
+    ({ game, selected } = from.pop());
     status = '';
     render();
   }
@@ -80,23 +89,37 @@ export function mountEditor(root, routeId) {
       <div class="panel-heading"><h2>Материалы</h2><button class="icon-button" data-action="left" aria-label="Свернуть материалы">${icon('panel', 17)}</button></div>
       <div class="category-list">${Object.entries(categories).map(([key, item]) =>
         `<button type="button" data-category="${key}" aria-pressed="${key === category}">${icon(item.icon, 17)}${item.label}</button>`).join('')}</div>
-      <div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div></div>
-      ${game.elements.length ? `<div class="panel-section"><h3>Элементы на поле</h3><div class="library-options">${game.elements.map(element =>
-        `<button type="button" data-piece="${escape(element.id)}" aria-pressed="${selected === element.id}">${icon(categories[element.type].icon, 16)} ${escape(element.text)}</button>`).join('')}</div></div>` : ''}
+      <div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div>
+        ${imageOptions(category, game.backdrop)}</div>
+      ${layers(game.elements, selected, multi)}
     </aside>`;
   }
 
   function inspector(element) {
+    const group = game.elements.filter(item => selected.has(item.id));
+    const multiple = group.length > 1;
+    const canEdit = group.some(item => !item.locked);
+    const images = group.some(item => objectCategory(item.type) && !item.locked);
+    const operations = images ? `<div class="image-tools">
+      <button class="button secondary" data-action="flip-x">Отразить по горизонтали</button>
+      <button class="button secondary" data-action="flip-y">Отразить по вертикали</button>
+      <button class="button secondary" data-action="duplicate">Дублировать</button>
+      <button class="button secondary" data-action="front">На передний план</button>
+      <button class="button secondary" data-action="back">На задний план</button>
+      ${!multiple ? uploadControl('Заменить изображение', 'replace') : ''}
+    </div>` : '';
     const settings = element ? `
-      <div class="panel-section"><label>Название<input data-property="text" maxlength="120" value="${escape(element.text)}"></label>
+      <div class="panel-section">${multiple ? `<p>Выбрано: ${group.length}</p>` : `<label>Название<input data-property="text" maxlength="120" value="${escape(element.text)}"></label>`}
+      <fieldset class="object-fields" ${canEdit ? '' : 'disabled'}>
       <div class="field-grid">${control('Размер, %', 'size', element.size, 5, 100)}${control('Поворот, °', 'rotation', element.rotation, -360, 360)}
       ${control('Положение X, %', 'x', element.x, 0, 100)}${control('Положение Y, %', 'y', element.y, 0, 100)}</div>
-      ${control('Прозрачность, %', 'opacity', element.opacity, 0, 100)}</div>
-      <div class="panel-section"><h3>Поведение</h3>
+      ${control('Прозрачность, %', 'opacity', element.opacity, 0, 100)}
+      ${operations}</fieldset></div>
+      <div class="panel-section"><fieldset class="object-fields" ${canEdit ? '' : 'disabled'}><legend>Поведение</legend>
       ${select('Движение', 'motion', element.motion, { none: 'Нет', rise: 'Вверх', right: 'Вправо' })}
       ${control('Механика выдохов · количество', 'breaths', element.breaths, 1, 20)}
       ${select('Анимация исчезновения', 'exit', element.exit, { none: 'Нет', fade: 'Плавное исчезновение' })}
-      <button class="button danger" data-action="remove">${icon('trash', 16)} Удалить элемент</button></div>` :
+      <button class="button danger" data-action="remove">${icon('trash', 16)} ${multiple ? 'Удалить выбранные' : 'Удалить элемент'}</button></fieldset></div>` :
       '<div class="panel-section"><p>Выберите элемент на поле или добавьте его из материалов.</p></div>';
     return `<aside class="editor-panel inspector" aria-label="Настройки элемента">
       <div class="panel-heading"><h2>Настройки элемента</h2><button class="icon-button" data-action="right" aria-label="Свернуть настройки">${icon('panel', 17)}</button></div>${settings}</aside>`;
@@ -105,7 +128,7 @@ export function mountEditor(root, routeId) {
   function render() {
     const focus = document.activeElement;
     const property = root.contains(focus) ? focus.dataset.property : null;
-    const element = game.elements.find(item => item.id === selected);
+    const element = game.elements.find(item => selected.has(item.id));
     root.innerHTML = `
       <div class="editor-toolbar">
         <a class="icon-button" href="#games" aria-label="Назад к списку игр" title="Назад">${icon('back')}</a>
@@ -135,7 +158,7 @@ export function mountEditor(root, routeId) {
 
   async function save() {
     saving = true;
-    const snapshot = game;
+    const snapshot = structuredClone(game);
     const before = JSON.stringify(game);
     render();
     try {
@@ -156,12 +179,35 @@ export function mountEditor(root, routeId) {
   async function click(event) {
     const button = event.target.closest('button');
     if (!button || !game) return;
-    const { piece, background, action } = button.dataset;
+    const { piece, background, action, layer, id } = button.dataset;
+    if (layer === 'rename') {
+      selected = new Set([id]);
+      right = true;
+      render();
+      const name = root.querySelector('[data-property=text]');
+      name?.focus();
+      name?.select();
+      return;
+    }
+    if (layer) {
+      apply(draft => {
+        const index = draft.elements.findIndex(element => element.id === id);
+        const item = draft.elements[index];
+        if (layer === 'up' || layer === 'down') {
+          const next = index + (layer === 'up' ? 1 : -1);
+          if (draft.elements[next]) [draft.elements[index], draft.elements[next]] = [draft.elements[next], item];
+        } else item[layer] = !item[layer];
+      });
+      return;
+    }
     if (piece) {
-      selected = piece;
+      if (multi || event.shiftKey || event.ctrlKey || event.metaKey) {
+        if (selected.has(piece)) selected.delete(piece);
+        else selected.add(piece);
+      } else selected = new Set([piece]);
       render();
     } else if (background) {
-      apply(draft => { draft.background = background; });
+      apply(draft => { draft.background = background; delete draft.backdrop; });
     } else if (button.dataset.category) {
       category = button.dataset.category;
       render();
@@ -173,12 +219,48 @@ export function mountEditor(root, routeId) {
         case 'redo': travel(redo, undo); break;
         case 'add': {
           const element = createElement(category);
-          selected = element.id;
-          apply(draft => draft.elements.push(element));
+          apply(draft => {
+            selected = new Set([element.id]);
+            draft.elements.push(element);
+          });
           break;
         }
         case 'remove':
-          apply(draft => { draft.elements = draft.elements.filter(element => element.id !== selected); });
+          apply(draft => {
+            draft.elements = draft.elements.filter(element => !selected.has(element.id) || element.locked);
+            selected = new Set(draft.elements.filter(element => selected.has(element.id)).map(element => element.id));
+          });
+          break;
+        case 'flip-x':
+        case 'flip-y': {
+          const key = action === 'flip-x' ? 'flipX' : 'flipY';
+          editSelected(item => { if (objectCategory(item.type)) item[key] = !item[key]; });
+          break;
+        }
+        case 'front':
+        case 'back':
+          apply(draft => {
+            const chosen = draft.elements.filter(item => selected.has(item.id) && !item.locked);
+            const rest = draft.elements.filter(item => !chosen.includes(item));
+            draft.elements = action === 'front' ? [...rest, ...chosen] : [...chosen, ...rest];
+          });
+          break;
+        case 'duplicate':
+          apply(draft => {
+            const copies = draft.elements.filter(item => selected.has(item.id) && !item.locked).map(item =>
+              ({ ...item, id: crypto.randomUUID(), x: Math.min(100, item.x + 3), y: Math.min(100, item.y + 3) }));
+            selected = new Set(copies.map(item => item.id));
+            draft.elements.push(...copies);
+          });
+          break;
+        case 'solid':
+        case 'clear-background':
+          apply(draft => {
+            draft.backdrop = action === 'solid' ? { kind: 'color', color: draft.backdrop?.color ?? '#e4f4eb' } : { kind: 'transparent' };
+          });
+          break;
+        case 'collection':
+          dialog = collectionDialog(category, addImages);
           break;
         case 'preview':
           try {
@@ -195,36 +277,134 @@ export function mountEditor(root, routeId) {
     }
   }
 
+  function editSelected(update, refresh = true, includeLocked = false) {
+    apply(draft => {
+      for (const item of draft.elements) {
+        if (selected.has(item.id) && (includeLocked || !item.locked)) update(item);
+      }
+    }, refresh);
+  }
+
+  async function addImages(images, type, replaceId) {
+    const assets = await saveImages(images);
+    if (!current) return;
+    apply(draft => {
+      if (type === 'background') {
+        draft.backdrop = { kind: 'image', asset: assets[0].asset, fit: draft.backdrop?.fit ?? 'contain', scale: draft.backdrop?.scale ?? 100 };
+      } else if (type === 'replace') {
+        const element = draft.elements.find(item => item.id === replaceId && !item.locked);
+        if (element) element.asset = assets[0].asset;
+      } else {
+        const items = assets.map(({ asset, name }, index) => ({
+          ...createElement(type), asset, text: name.slice(0, 120), x: 40 + index % 5 * 5, y: 38 + Math.floor(index / 5) % 5 * 6
+        }));
+        selected = new Set(items.map(item => item.id));
+        draft.elements.push(...items);
+      }
+    });
+  }
+
+  async function importFiles(files, type) {
+    if (importing || !files.length) return;
+    const replaceId = [...selected][0];
+    const valid = [];
+    const failed = [];
+    importing = true;
+    try {
+      for (const file of type === 'replace' || type === 'background' ? files.slice(0, 1) : files) {
+        try {
+          const { blob, name } = await readImage(file, { pixels: false });
+          valid.push({ blob, name });
+        } catch (error) {
+          failed.push(`${file.name}: ${error.message}`);
+        }
+      }
+      if (valid.length && current) await addImages(valid, type, replaceId);
+      status = failed.join(' ') || `Загружено изображений: ${valid.length}.`;
+    } catch {
+      status = 'Не удалось сохранить изображения в браузере.';
+    } finally {
+      importing = false;
+      if (current) render();
+    }
+  }
+
   function change(event) {
     const field = event.target;
-    if (field.matches('[data-title]')) {
+    if (field.dataset.upload) {
+      importFiles([...field.files], field.dataset.upload);
+      field.value = '';
+    } else if (field.hasAttribute('data-multi')) {
+      multi = field.checked;
+    } else if (field.hasAttribute('data-color')) {
+      apply(draft => { draft.backdrop = { kind: 'color', color: field.value }; });
+    } else if (field.hasAttribute('data-background-scale')) {
+      if (field.value && field.checkValidity()) apply(draft => { draft.backdrop.scale = field.valueAsNumber; });
+      else field.value = game.backdrop.scale ?? 100;
+    } else if (field.hasAttribute('data-fit')) {
+      apply(draft => { draft.backdrop.fit = field.value; });
+    } else if (field.matches('[data-title]')) {
       apply(draft => { draft.title = field.value.trim() || 'Новая игра'; }, false);
       field.value = game.title;
     } else if (field.dataset.game) {
       apply(draft => { draft[field.dataset.game] = field.value; });
     } else if (field.dataset.property) {
-      if (!field.checkValidity() || (field.type === 'number' && field.value === '')) {
-        field.value = game.elements.find(item => item.id === selected)[field.dataset.property];
-        return;
+      const key = field.dataset.property;
+      const element = game.elements.find(item => selected.has(item.id) && (!item.locked || key === 'text'));
+      if (!element) return;
+      if (field.checkValidity() && (field.type !== 'number' || field.value !== '')) {
+        const value = field.type === 'number' ? field.valueAsNumber : field.value.trim() || categories[element.type].sample;
+        editSelected(item => { item[key] = value; }, false, key === 'text');
+        root.querySelector('.canvas-stage').innerHTML = scene(game, { editor: true, selected });
+        const label = [...root.querySelectorAll('.layer-list [data-piece]')].find(button => button.dataset.piece === element.id);
+        if (label && key === 'text') {
+          label.textContent = element.text;
+          for (const action of label.parentElement.querySelectorAll('[data-layer]')) {
+            const prefix = action.getAttribute('aria-label').split(':', 1)[0];
+            action.setAttribute('aria-label', `${prefix}: ${element.text}`);
+          }
+        }
       }
-      apply(draft => {
-        const element = draft.elements.find(item => item.id === selected);
-        element[field.dataset.property] = field.type === 'number' ? field.valueAsNumber : field.value.trim() || categories[element.type].sample;
-      }, false);
-      const element = game.elements.find(item => item.id === selected);
-      field.value = element[field.dataset.property];
-      root.querySelector('.canvas-stage').innerHTML = scene(game, { editor: true, selected });
-      const label = root.querySelector('.library-options [aria-pressed="true"][data-piece]');
-      if (label) label.innerHTML = icon(categories[element.type].icon, 16) + ' ' + escape(element.text);
+      field.value = element[key];
     }
   }
 
-  root.addEventListener('click', click);
-  root.addEventListener('change', change);
+  function dropTarget(event) {
+    return event.target.closest('[data-drop], .canvas-stage');
+  }
+
+  function dragover(event) {
+    const target = dropTarget(event);
+    if (!target || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    target.classList.add('drop-ready');
+  }
+
+  function dragleave(event) {
+    const target = dropTarget(event);
+    if (target && !(event.relatedTarget instanceof Node && target.contains(event.relatedTarget))) target.classList.remove('drop-ready');
+  }
+
+  function drop(event) {
+    const target = dropTarget(event);
+    if (!target || !event.dataTransfer.files.length) return;
+    event.preventDefault();
+    target.classList.remove('drop-ready');
+    importFiles([...event.dataTransfer.files], target.dataset.drop ?? (objectCategory(category) ? category : 'dynamic'));
+  }
+
+  const detachManipulation = bindManipulation(root, () => game?.elements ?? [], () => selected, (id, changes) => {
+    if (!selected.has(id)) selected = new Set([id]);
+    const updates = new Map(changes.map(item => [item.id, item]));
+    apply(draft => { draft.elements = draft.elements.map(item => updates.get(item.id) ?? item); });
+  });
+  const listeners = { click, change, dragover, dragleave, drop };
+  for (const [type, handler] of Object.entries(listeners)) root.addEventListener(type, handler);
   load();
   return () => {
     current = false;
-    root.removeEventListener('click', click);
-    root.removeEventListener('change', change);
+    dialog?.close();
+    detachManipulation();
+    for (const [type, handler] of Object.entries(listeners)) root.removeEventListener(type, handler);
   };
 }

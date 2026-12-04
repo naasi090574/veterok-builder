@@ -1,4 +1,5 @@
 import { formats } from './model.js';
+import { imageUrl } from './images.js';
 import { icon } from './icons.js';
 
 export function escape(text) {
@@ -8,6 +9,7 @@ export function escape(text) {
 }
 
 function artwork(element) {
+  if (element.asset) return `<img class="piece-image" src="${escape(imageUrl(element.asset))}" alt="${escape(element.text)}" draggable="false">`;
   switch (element.type) {
     case 'dynamic': return '<span class="kite"><i></i><b></b></span>';
     case 'static': return '<span class="cloud"></span>';
@@ -17,15 +19,27 @@ function artwork(element) {
   }
 }
 
+export function pieceStyle(element) {
+  return `--x:${Number(element.x)}%;--y:${Number(element.y)}%;--size:${Number(element.size)}%;--rotation:${Number(element.rotation)}deg;--opacity:${Number(element.opacity) / 100};--flip-x:${element.flipX ? -1 : 1};--flip-y:${element.flipY ? -1 : 1}`;
+}
+
 export function scene(game, { selected, editor = false, interactive = false } = {}) {
   const [width, height] = formats[game.format] ?? formats['16:9'];
-  const elements = game.elements.filter(element => editor || element.type !== 'sound').map(element => {
+  const elements = game.elements.filter(element => !element.hidden && (editor || element.type !== 'sound')).map(element => {
     const tag = editor || (interactive && element.type === 'button') ? 'button' : 'div';
-    const style = `--x:${Number(element.x)}%;--y:${Number(element.y)}%;--size:${Number(element.size)}%;--rotation:${Number(element.rotation)}deg;--opacity:${Number(element.opacity) / 100}`;
-    return `<${tag} class="piece piece-${escape(element.type)} ${selected === element.id ? 'is-selected' : ''}" data-piece="${escape(element.id)}" style="${style}" ${tag === 'button' ? `type="button" aria-label="${escape(element.text)}"` : ''}>${artwork(element)}</${tag}>`;
+    const active = selected instanceof Set ? selected.has(element.id) : selected === element.id;
+    const scalable = ['dynamic', 'static'].includes(element.type) && !element.locked;
+    const handles = editor && active && scalable ? ['nw', 'ne', 'sw', 'se'].map(corner =>
+      `<i class="resize-handle resize-${corner}" data-resize="${corner}" aria-hidden="true"></i>`).join('') : '';
+    return `<${tag} class="piece piece-${escape(element.type)} ${active ? 'is-selected' : ''} ${element.asset ? 'has-image' : ''}" data-piece="${escape(element.id)}" style="${pieceStyle(element)}" ${tag === 'button' ? `type="button" aria-label="${escape(element.text)}" aria-pressed="${active}"` : ''}><span class="piece-art">${artwork(element)}</span>${handles}</${tag}>`;
   }).join('');
-  return `<div class="scene scene-${escape(game.background)}" style="--ratio:${width}/${height};--scene-width:${width / height * 65}vh">
-    <i class="scenery sun"></i><i class="scenery hill hill-back"></i><i class="scenery hill hill-front"></i><i class="scenery wind-line"></i>
-    ${elements}
+  const backdrop = game.backdrop;
+  const color = /^#[0-9a-f]{6}$/i.test(backdrop?.color) ? backdrop.color : 'transparent';
+  const fit = backdrop?.fit === 'cover' ? 'cover' : 'contain';
+  const scale = Math.max(25, Math.min(200, Number(backdrop?.scale) || 100)) / 100;
+  const background = backdrop?.kind === 'image' ? `<img class="scene-background" alt="" draggable="false" src="${escape(imageUrl(backdrop.asset))}" style="object-fit:${fit};transform:scale(${scale})">` : '';
+  const scenery = backdrop ? '' : '<i class="scenery sun"></i><i class="scenery hill hill-back"></i><i class="scenery hill hill-front"></i><i class="scenery wind-line"></i>';
+  return `<div class="scene scene-${backdrop ? 'custom' : escape(game.background)}" style="--ratio:${width}/${height};--scene-width:${width / height * 65}vh;--backdrop:${color}">
+    ${scenery}${background}${elements}
   </div>`;
 }

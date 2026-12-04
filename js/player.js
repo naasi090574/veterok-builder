@@ -1,3 +1,4 @@
+import { prepareImages } from './images.js';
 import { demoGame } from './model.js';
 import { games, getPreview, readLocal } from './storage.js';
 import { escape, scene } from './scene.js';
@@ -15,6 +16,7 @@ const back = preview
 if (!game) {
   root.innerHTML = '<div class="content"><h1>Игра недоступна</h1><a class="button secondary" href="./index.html#games">Мои игры</a></div>';
 } else {
+  await prepareImages([game]).catch(() => {});
   start();
 }
 
