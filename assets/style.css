@@ -221,3 +221,5 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .crop-zoom > .checker { overflow: auto; max-height: 48vh; }
 .crop-zoom img { display: block; max-width: none; }
 .crop-zoom img[src] { min-width: 180px; }
+.collection-dialog .row > label,
+.collection-dialog input[type=file] { max-width: 100%; }
