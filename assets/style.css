@@ -269,3 +269,23 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .motion-area-overlay:not(.is-drawing) .motion-area-rect { background: none; }
 .motion-area-grip { position: absolute; width: 20px; height: 20px; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #087562; border: 2px solid white; border-radius: 50%; cursor: move; }
 .population-thumbnail { width: 31px; height: 31px; object-fit: contain; }
+.category-list .breath-nav { font-weight: 750; border-color: #b7dacf; background: #edf8f3; color: #155e51; }
+.breath-settings { display: grid; gap: 7px; min-width: 0; }
+.breath-settings fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 0; }
+.breath-settings legend, .breath-settings strong { font-size: 12px; font-weight: 750; }
+.breath-settings label { margin-bottom: 0; }
+.breath-settings .breath-check { display: flex; align-items: flex-start; gap: 5px; }
+.breath-settings .button { white-space: normal; }
+.breath-settings input[type=file] { width: 100%; }
+.breath-settings .breath-warning { color: #9c3434; }
+.breath-image { width: 62px; height: 45px; object-fit: contain; }
+.breath-order { padding-left: 19px; margin: 0; font-size: 12px; }
+.breath-order li span { overflow-wrap: anywhere; }
+.breath-order .icon-button { min-width: 27px; min-height: 28px; padding: 3px; }
+.breath-badge { position: absolute; z-index: 1; top: 0; left: 0; min-width: 23px; padding: 2px 5px; border-radius: 12px; color: white; background: #086c59; font-size: 12px; pointer-events: none; }
+.breath-trigger { position: absolute; z-index: 3; left: 50%; bottom: 5%; transform: translateX(-50%); }
+.breath-field, .player-scene .piece-dynamic:is(button):not([aria-disabled=true]) { cursor: pointer; }
+.player-scene .piece[aria-disabled=true] { pointer-events: none; }
+.breath-reward { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 9px 18px; border-radius: 12px; background: #fff; color: #155e51; font-weight: 800; font-size: clamp(24px, 5cqw, 52px); pointer-events: none; }
+.player-controls [data-breath-warning]:empty { display: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

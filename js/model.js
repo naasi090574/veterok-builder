@@ -1,3 +1,5 @@
+import { defaultBreath } from './breath.js';
+
 export const formats = {
   '16:9': [16, 9],
   '4:3': [4, 3],
@@ -27,13 +29,14 @@ export function createElement(type) {
 export function createGame() {
   return {
     schemaVersion: 1, id: crypto.randomUUID(), title: 'Новая игра', format: '16:9',
-    background: 'meadow', elements: [], updatedAt: null
+    background: 'meadow', elements: [], breath: structuredClone(defaultBreath), updatedAt: null
   };
 }
 
 export function demoGame() {
   const element = { ...createElement('dynamic'), id: 'demo-kite', x: 62, y: 38, exit: 'fade' };
+  const { breath, ...base } = createGame();
   return {
-    ...createGame(), id: 'demo', title: 'Воздушный змей', elements: [element]
+    ...base, id: 'demo', title: 'Воздушный змей', elements: [element]
   };
 }
