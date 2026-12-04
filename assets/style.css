@@ -289,3 +289,12 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .breath-reward { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 9px 18px; border-radius: 12px; background: #fff; color: #155e51; font-weight: 800; font-size: clamp(24px, 5cqw, 52px); pointer-events: none; }
 .player-controls [data-breath-warning]:empty { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.history-panel { padding: 14px; margin-bottom: 12px; }
+.history-panel h2 { font-size: 17px; }
+.history-panel h3 { margin-top: 12px; font-size: 14px; }
+.history-panel p { margin: 8px 0; color: var(--muted); font-size: 13px; }
+.history-list { display: grid; gap: 5px; max-height: 260px; overflow: auto; margin: 8px 0; padding-left: 24px; list-style: none; }
+.history-list button { width: 100%; justify-content: flex-start; flex-wrap: wrap; white-space: normal; text-align: left; }
+.history-list button[aria-current] { background: #e6f4ee; color: var(--ink); opacity: 1; }
+.history-list strong, .history-list time { font-size: 11px; color: var(--muted); }
+.history-list time { margin-left: auto; }

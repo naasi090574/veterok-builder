@@ -55,7 +55,7 @@ function home() {
   <section class="quick"><h2>Быстрый доступ</h2><div class="cards">${shortcuts.map(([href, title, copy, symbol, color]) => `
     <a class="card shortcut" href="#${href}" ${href === 'editor' ? 'data-create-game' : ''}><div class="shortcut-top"><span class="tile-icon ${color}">${icon(symbol, 24)}</span><span class="card-arrow">${icon('arrow', 18)}</span></div>
     <h3>${title}</h3><p>${copy}</p></a>`).join('')}</div></section>
-  <section class="demo-strip card"><span class="tile-icon mint">${icon('wind', 23)}</span><div><h3>Воздушный змей</h3><p>Демонстрационное упражнение</p></div><a class="button secondary" href="#editor/demo">Открыть в редакторе ${icon('arrow', 16)}</a></section>`;
+  <section class="demo-strip card"><span class="tile-icon mint">${icon('wind', 23)}</span><div><h3>Воздушный змей</h3><p>Демонстрационное упражнение</p></div><a class="button secondary" href="#editor/demo" data-open-draft="demo">Открыть в редакторе ${icon('arrow', 16)}</a></section>`;
 }
 
 function gameList(list) {
@@ -64,7 +64,7 @@ function gameList(list) {
     <div class="cards">${items.map(game => `<article class="card game-card">
       ${scene(game)}<div class="game-card-body"><h2>${escape(game.title)}</h2>
       <p>${game.updatedAt ? 'Сохранено в этом браузере' : 'Демонстрационная игра'}</p>
-      <div class="row"><a class="button secondary" href="#editor/${encodeURIComponent(game.id)}">Редактировать</a><a class="button secondary" href="./game.html${game.updatedAt ? `?id=${encodeURIComponent(game.id)}` : ''}">Играть</a></div></div></article>`).join('')}</div>`;
+      <div class="row"><a class="button secondary" href="#editor/${encodeURIComponent(game.id)}" data-open-draft="${escape(game.id)}">Редактировать</a><a class="button secondary" href="./game.html${game.updatedAt ? `?id=${encodeURIComponent(game.id)}` : ''}">Играть</a></div></div></article>`).join('')}</div>`;
 }
 
 function materials() {
@@ -105,14 +105,31 @@ async function render() {
   const main = root.querySelector('main');
   if (page === 'editor') dispose = mountEditor(main, location.hash.slice(1).split('/')[1], { createNew: createOnOpen });
   createOnOpen = false;
-  for (const link of root.querySelectorAll('[data-create-game]')) {
+  for (const link of root.querySelectorAll('[data-create-game], [data-open-draft]')) {
     link.addEventListener('click', async event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      const last = await games.last();
-      if (!link.isConnected || (last && !confirm('Создать новую игру? Текущий черновик останется в разделе «Мои игры».'))) return;
-      createOnOpen = true;
-      location.hash = '#editor';
+      if (link.dataset.opening) return;
+      link.dataset.opening = 'true';
+      try {
+        const last = await games.last();
+        if (!link.isConnected) return;
+        const create = link.hasAttribute('data-create-game');
+        if (last && last !== link.dataset.openDraft) {
+          const message = create ? 'Создать новую игру? Текущий черновик останется в разделе «Мои игры».'
+            : 'Открыть другой проект? Будет сохранена резервная копия последнего черновика.';
+          if (!confirm(message)) return;
+          const previous = await games.get(last);
+          if (previous) await games.backup(previous, create ? 'Перед созданием новой игры' : 'Перед открытием другого проекта');
+        }
+        if (!link.isConnected) return;
+        createOnOpen = create;
+        location.hash = link.hash;
+      } catch {
+        if (link.isConnected) alert('Не удалось создать резервную копию. Проект не переключён.');
+      } finally {
+        delete link.dataset.opening;
+      }
     });
   }
 

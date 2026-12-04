@@ -1,3 +1,5 @@
+import { emptyHistory, recordHistory } from './project-history.js';
+
 const key = 'veterok:v1:';
 
 export function readLocal(name, fallback) {
@@ -45,6 +47,17 @@ async function access(store, mode, operation) {
   });
 }
 
+async function readBundle(id) {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(['projects', 'preferences'], 'readonly');
+    const project = transaction.objectStore('projects').get(id);
+    const history = transaction.objectStore('preferences').get(`history:${id}`);
+    transaction.oncomplete = () => resolve({ stored: project.result, record: history.result });
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
 function pending(id) {
   return readLocal('pending:' + id, null);
 }
@@ -79,12 +92,19 @@ export const games = {
     return [...byId.values()].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
   },
   async open(id) {
-    const stored = await access('projects', 'readonly', store => store.get(id)).catch(() => null);
+    const { stored, record } = await readBundle(id).catch(() => ({}));
     const game = latest([stored, pending(id), legacyGames().find(item => item.id === id)]);
-    return { game, needsCheckpoint: !!game && game !== stored };
+    const inTransit = readLocal('pending-history:' + id, null);
+    const compatible = record?.updatedAt === stored?.updatedAt;
+    let history = compatible ? record?.history ?? emptyHistory() : emptyHistory();
+    if (game && inTransit?.updatedAt === game.updatedAt) history = inTransit.history;
+    else if (stored && game && game !== stored) history = recordHistory(history, stored, game, 'Восстановление автосохранения');
+    return { game, history, needsCheckpoint: !!game && game !== stored,
+      historyChangedElsewhere: !!record && !compatible && inTransit?.updatedAt !== game?.updatedAt };
   },
   async get(id) {
-    return (await this.open(id)).game;
+    const stored = await access('projects', 'readonly', store => store.get(id)).catch(() => null);
+    return latest([stored, pending(id), legacyGames().find(item => item.id === id)]);
   },
   async last() {
     const id = readLocal('last-project', null) ??
@@ -96,27 +116,50 @@ export const games = {
     try { writeLocal('last-project', id); } catch { /* IndexedDB is the fallback. */ }
     await access('preferences', 'readwrite', store => store.put(id, 'last'));
   },
-  checkpoint(game) {
+  checkpoint(game, history) {
     lastRevision = Math.max(Date.now(), lastRevision + 1, (Date.parse(game.updatedAt) || 0) + 1, (Date.parse(pending(game.id)?.updatedAt) || 0) + 1);
     const snapshot = { ...structuredClone(game), updatedAt: new Date(lastRevision).toISOString() };
+    const record = history ? { updatedAt: snapshot.updatedAt, history: structuredClone(history) } : null;
+    const historyKey = 'pending-history:' + game.id;
     let journaled = false;
     try {
       writeLocal('pending:' + game.id, snapshot);
+      if (record) writeLocal(historyKey, record);
       journaled = true;
-    } catch { /* The full project is still written to IndexedDB. */ }
-    const saved = access('projects', 'readwrite', store => {
-      const previous = store.get(snapshot.id);
+    } catch { /* IndexedDB is authoritative when the journal has no room. */ }
+    const saved = openDatabase().then(db => new Promise((resolve, reject) => {
+      const transaction = db.transaction(['projects', 'preferences'], 'readwrite', { durability: 'strict' });
+      const projects = transaction.objectStore('projects');
+      const previous = projects.get(snapshot.id);
       previous.onsuccess = () => {
-        if (!previous.result || latest([snapshot, previous.result]) === snapshot) store.put(snapshot, snapshot.id);
+        if (!previous.result || latest([snapshot, previous.result]) === snapshot) {
+          projects.put(snapshot, snapshot.id);
+          if (record) transaction.objectStore('preferences').put(record, `history:${snapshot.id}`);
+        }
       };
-      return previous;
-    }).then(() => {
-      if (pending(game.id)?.updatedAt === snapshot.updatedAt) {
-        try { localStorage.removeItem(pendingPrefix + game.id); } catch { /* Leave the recovery journal. */ }
-      }
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error);
+    })).then(() => {
+      try {
+        if (pending(game.id)?.updatedAt === snapshot.updatedAt) localStorage.removeItem(pendingPrefix + game.id);
+        if (readLocal(historyKey, null)?.updatedAt === snapshot.updatedAt) localStorage.removeItem(key + historyKey);
+      } catch { /* Leave the recovery journal. */ }
       return snapshot;
     });
     return { journaled, saved };
+  },
+  async backups(id) {
+    return await access('preferences', 'readonly', store => store.get(`backups:${id}`)) ?? [];
+  },
+  async backup(game, label, selected = []) {
+    const copy = { id: crypto.randomUUID(), game: structuredClone(game), label, selected: [...selected], at: Date.now() };
+    await access('preferences', 'readwrite', store => {
+      const name = `backups:${game.id}`;
+      const previous = store.get(name);
+      previous.onsuccess = () => store.put([copy, ...(previous.result ?? [])].slice(0, 10), name);
+      return previous;
+    });
+    return copy;
   },
   collection(id, type) {
     return access('collections', 'readonly', store => store.get(`${id}:${type}`));
