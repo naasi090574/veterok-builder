@@ -24,10 +24,10 @@ export function bindManipulation(root, getElements, getSelection, commit, showRo
     const selected = getSelection();
     const all = getElements();
     const element = all.find(item => item.id === id);
-    if (!element || element.locked || !['dynamic', 'static'].includes(element.type)) return;
+    if (!element || element.locked || !['dynamic', 'static', 'text'].includes(element.type)) return;
     const members = all.filter(item => !item.locked && (!item.hidden || handle) &&
       (selected.has(id) ? selected.has(item.id) : item.id === id) &&
-      (!handle || ['dynamic', 'static'].includes(item.type)));
+      (!handle || ['dynamic', 'static', 'text'].includes(item.type)));
     const bounds = stage.getBoundingClientRect();
     const x = event.clientX, y = event.clientY;
     let rotate;

@@ -34,11 +34,36 @@ function register(id, blob) {
   if (blob && !urls.has(id)) urls.set(id, URL.createObjectURL(blob));
 }
 
+const registeredFonts = new Map();
+export async function prepareFont(id) {
+  if (!registeredFonts.has(id) && imageUrl(id)) {
+    const face = new FontFace(`veterok-${id}`, `url("${imageUrl(id)}")`);
+    registeredFonts.set(id, face.load().then(font => document.fonts.add(font)).catch(error => {
+      registeredFonts.delete(id);
+      throw error;
+    }));
+  }
+  return registeredFonts.get(id);
+}
+
+export async function saveFont(file) {
+  if (file.size > 10 * 1024 * 1024) throw new Error('Шрифт должен занимать не более 10 МБ.');
+  const bytes = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  const signature = String.fromCharCode(...bytes);
+  if (!['OTTO', 'true', 'wOFF', 'wOF2', '\x00\x01\x00\x00'].includes(signature)) throw new Error('Выберите шрифт TTF, OTF, WOFF или WOFF2.');
+  await new FontFace('veterok-test-font', await file.arrayBuffer()).load();
+  const [{ asset }] = await saveImages([{ blob: file, name: file.name }]);
+  await prepareFont(asset);
+  return asset;
+}
+
 export async function prepareImages(games) {
-  const ids = new Set(games.flatMap(game => [game.backdrop?.asset, game.breath?.effect?.asset, ...game.elements.flatMap(element => [element.asset, element.breathExit?.asset])]).filter(Boolean));
+  const fonts = new Set(games.flatMap(game => Object.keys(game.decor?.fonts ?? {})));
+  const ids = new Set(games.flatMap(game => [...fonts, ...Object.values(game.decor ?? {}).flatMap(slot => [slot?.image, slot?.imageOff]), game.backdrop?.asset, game.breath?.effect?.asset, ...game.elements.flatMap(element => [element.asset, element.breathExit?.asset])]).filter(Boolean));
   await Promise.all([...ids].filter(id => !urls.has(id)).map(async id => {
     register(id, await access('readonly', store => store.get(id)));
   }));
+  await Promise.allSettled([...fonts].map(prepareFont));
 }
 
 export async function saveImages(images) {

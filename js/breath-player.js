@@ -1,3 +1,4 @@
+import { decoration, decorationMarkup, effectiveBreathMode, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
 import { gameAudio } from './game-audio.js';
 import { breathSettings, exitFor, makeBreathPlan } from './breath.js';
 import { imageUrl } from './images.js';
@@ -28,7 +29,9 @@ function exitFrames(effect, stage, node, replace) {
 
 export function startBreathGame(root, game, { back, preview, embedded }) {
   const settings = breathSettings(game);
-  let plan = makeBreathPlan(game);
+  settings.mode = effectiveBreathMode(game, settings.mode);
+  const planGame = { ...game, breath: settings };
+  let plan = makeBreathPlan(planGame);
   const objectMode = settings.mode === 'object';
   const fieldMode = settings.mode === 'field';
   const targets = objectMode ? new Set(plan.groups.flatMap(group => group.map(item => item.id))) : undefined;
@@ -38,14 +41,21 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     <div class="player-scene">${scene(game, { targets })}</div>
     <div class="player-controls">
       <p data-breath-warning></p><p data-audio-status aria-live="polite"></p>
-      <p role="status" data-progress ${settings.counter ? '' : 'class="sr-only"'}></p>
+      <p role="status" data-progress ${settings.counter && !game.decor?.counter ? '' : 'class="sr-only"'}></p>
       <button class="button secondary" data-breath-undo ${settings.undo ? '' : 'hidden'}>Отменить выдох</button>
-      <button class="button secondary" data-breath-restart hidden>Начать заново</button>
+      ${game.decor?.restart ? '' : '<button class="button secondary" data-breath-restart hidden>Начать заново</button>'}
     </div>`;
   const stage = root.querySelector('.scene');
   const nodes = new Map([...stage.querySelectorAll('[data-piece]')].map(node => [node.dataset.piece, node]));
   const motion = animateMotion(stage, game.elements, nodes, game.motionDefaults);
-  const sound = game.audio ? gameAudio(game, stage, root.querySelector('[data-audio-status]')) : null;
+  const customized = key => !!game.decor?.[key];
+  for (const key of ['restart', 'sound', 'counter', 'reward']) {
+    if (customized(key)) stage.insertAdjacentHTML('beforeend', decorationMarkup(game, key));
+  }
+  const rewardStyle = decoration(game, 'reward');
+  const playReward = rewardPlayer(stage, game);
+  const sound = game.audio || customized('sound') ? gameAudio(game, stage, root.querySelector('[data-audio-status]'),
+    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined) : null;
   const rewardLayers = game.elements.filter(item => item.type === 'reward').map(item => nodes.get(item.id)).filter(Boolean);
   const history = [];
   const processed = new Set();
@@ -55,38 +65,41 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   let lastAction = -Infinity;
   let paused = false;
 
-  if (settings.mode === 'button') stage.insertAdjacentHTML('beforeend', '<button type="button" class="button primary breath-trigger" data-breath-trigger>Подуть</button>');
+  if (settings.mode === 'button') stage.insertAdjacentHTML('beforeend', customized('breath') ? decorationMarkup(game, 'breath') : '<button type="button" class="button primary breath-trigger" data-breath-trigger>Подуть</button>');
   if (fieldMode) {
     stage.classList.add('breath-field');
     stage.tabIndex = 0;
     stage.setAttribute('role', 'button');
     stage.setAttribute('aria-label', 'Игровое поле: подуть');
   }
-  stage.insertAdjacentHTML('beforeend', '<div class="breath-reward" hidden>Молодец!</div>');
+  if (!customized('reward')) stage.insertAdjacentHTML('beforeend', '<div class="breath-reward" hidden>Молодец!</div>');
   const trigger = stage.querySelector('[data-breath-trigger]');
   const reward = stage.querySelector('.breath-reward');
-  const restart = root.querySelector('[data-breath-restart]');
+  const restart = root.querySelector('[data-breath-restart], [data-decoration=restart]');
   const undoButton = root.querySelector('[data-breath-undo]');
   const progress = root.querySelector('[data-progress]');
   const warning = root.querySelector('[data-breath-warning]');
 
   function update() {
     const complete = plan.groups.length > 0 && history.length === plan.groups.length && history.every(action => !action.pending);
-    if (complete) sound?.complete();
+    if (complete) sound?.complete(customized('reward') && rewardEnabled(rewardStyle) ? 1000 * Number(rewardStyle.delay) : 0);
+    playReward(complete);
+    paintCounter(stage.querySelector('[data-decoration=counter]'), decoration(game, 'counter'), history.length, plan.groups.length);
     const remaining = plan.numbers.size - processed.size;
     progress.textContent = complete ? `Упражнение завершено. ${history.length} из ${plan.groups.length}.`
       : `${objectMode ? 'Действия' : 'Выдохи'}: ${history.length} из ${plan.groups.length} · объектов: ${remaining}`;
     warning.textContent = plan.warnings.join(' ');
-    reward.hidden = !complete || !settings.reward;
-    for (const layer of rewardLayers) layer.hidden = reward.hidden || settings.clean;
-    restart.hidden = !complete || !settings.restart;
+    if (reward) reward.hidden = !complete || !settings.reward;
+    for (const layer of rewardLayers) layer.hidden = customized('reward') || !complete || !settings.reward || settings.clean;
+    if (restart && !customized('restart')) restart.hidden = !complete || !settings.restart;
     undoButton.disabled = !history.length;
     if (trigger) {
       trigger.disabled = !plan.groups.length || history.length >= plan.groups.length || (settings.block && running.size > 0);
-      trigger.hidden = complete && settings.clean;
+      trigger.hidden = complete && settings.clean && !customized('breath');
     }
     if (fieldMode) stage.setAttribute('aria-disabled', String(!plan.groups.length || history.length >= plan.groups.length || (settings.block && running.size > 0)));
-    for (const id of replacements.keys()) nodes.get(id).hidden = complete && settings.clean;
+    const clean = settings.clean || (customized('reward') && !rewardEnabled(rewardStyle));
+    for (const id of replacements.keys()) nodes.get(id).hidden = complete && clean;
   }
 
   function finished(action) {
@@ -212,7 +225,7 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
       for (const item of action.group) restore(item);
     }
     sound?.restart();
-    plan = makeBreathPlan(game);
+    plan = makeBreathPlan(planGame);
     lastAction = -Infinity;
     paused = false;
     motion.pause(false);
@@ -221,12 +234,13 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   }
 
   stage.addEventListener('click', event => {
+    if (event.target.closest('[data-hud-service]')) return;
     sound?.activate();
     if (objectMode) advance(event.target.closest('[data-piece]')?.dataset.piece);
     else if (fieldMode || event.target.closest('[data-breath-trigger]')) advance(undefined, !!event.target.closest('[data-breath-trigger]'));
   });
   undoButton.addEventListener('click', () => { undo(); sound?.event('button'); });
-  restart.addEventListener('click', () => { reset(); sound?.event('button'); });
+  restart?.addEventListener('click', () => { reset(); sound?.event('button'); });
   document.addEventListener('keydown', event => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
       event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false])')) return;
