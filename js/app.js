@@ -1,9 +1,9 @@
-import { prepareImages } from './images.js';
 import { icon } from './icons.js';
-import { demoGame, formats } from './model.js';
+import { formats } from './model.js';
 import { games, readLocal, writeLocal } from './storage.js';
-import { escape, scene } from './scene.js';
+import { escape } from './scene.js';
 import { mountEditor } from './editor.js';
+import { mountLibrary } from './game-library.js';
 
 const root = document.querySelector('#app');
 const sections = [
@@ -58,15 +58,6 @@ function home() {
   <section class="demo-strip card"><span class="tile-icon mint">${icon('wind', 23)}</span><div><h3>Воздушный змей</h3><p>Демонстрационное упражнение</p></div><a class="button secondary" href="#editor/demo" data-open-draft="demo">Открыть в редакторе ${icon('arrow', 16)}</a></section>`;
 }
 
-function gameList(list) {
-  const items = [...list, ...(!list.some(game => game.id === 'demo') ? [demoGame()] : [])];
-  return `<div class="page-heading"><div><h1>Мои игры</h1><p>Черновики и демонстрационное упражнение</p></div><a class="button primary" href="#editor" data-create-game>${icon('plus', 18)} Создать игру</a></div>
-    <div class="cards">${items.map(game => `<article class="card game-card">
-      ${scene(game)}<div class="game-card-body"><h2>${escape(game.title)}</h2>
-      <p>${game.updatedAt ? 'Сохранено в этом браузере' : 'Демонстрационная игра'}</p>
-      <div class="row"><a class="button secondary" href="#editor/${encodeURIComponent(game.id)}" data-open-draft="${escape(game.id)}">Редактировать</a><a class="button secondary" href="./game.html${game.updatedAt ? `?id=${encodeURIComponent(game.id)}` : ''}">Играть</a></div></div></article>`).join('')}</div>`;
-}
-
 function materials() {
   return `<div class="page-heading"><div><h1>Мои материалы</h1><p>Встроенные материалы доступны в редакторе игр.</p></div></div>
   <div class="cards">${[['Фоны', 'Мятный луг, ясное небо и светлый фон', 'image', 'mint'], ['Объекты', 'Воздушный змей и облако', 'layers', 'blue'], ['Звуки', 'Короткий звуковой сигнал', 'sound', 'sand']].map(([label, copy, symbol, color]) => `
@@ -94,16 +85,24 @@ function profile() {
 
 async function render() {
   const id = ++renderId;
-  dispose?.();
+  const previous = dispose;
+  if (previous?.flush) {
+    const saved = await previous.flush();
+    if (id !== renderId) return;
+    if (!saved) {
+      history.replaceState(null, '', previous.projectHash());
+      createOnOpen = false;
+      return;
+    }
+  }
+  previous?.();
   dispose = undefined;
   const page = route();
-  const list = page === 'games' ? await games.list() : [];
-  await prepareImages(list).catch(() => {});
-  if (id !== renderId) return;
-  const views = { home, games: () => gameList(list), materials, settings, profile, editor: () => '' };
+  const views = { home, games: () => '', materials, settings, profile, editor: () => '' };
   root.innerHTML = shell(views[page]());
   const main = root.querySelector('main');
   if (page === 'editor') dispose = mountEditor(main, location.hash.slice(1).split('/')[1], { createNew: createOnOpen });
+  if (page === 'games') dispose = mountLibrary(main);
   createOnOpen = false;
   for (const link of root.querySelectorAll('[data-create-game], [data-open-draft]')) {
     link.addEventListener('click', async event => {
@@ -112,6 +111,7 @@ async function render() {
       if (link.dataset.opening) return;
       link.dataset.opening = 'true';
       try {
+        if (dispose?.flush && !await dispose.flush()) return;
         const last = await games.last();
         if (!link.isConnected) return;
         const create = link.hasAttribute('data-create-game');

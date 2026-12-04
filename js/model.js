@@ -29,7 +29,7 @@ export function createElement(type) {
 
 export function createGame() {
   return {
-    schemaVersion: 1, id: crypto.randomUUID(), title: 'Новая игра', format: '16:9',
+    schemaVersion: 1, id: crypto.randomUUID(), createdAt: new Date().toISOString(), title: 'Новая игра', format: '16:9',
     background: 'meadow', elements: [], breath: structuredClone(defaultBreath), audio: structuredClone({ ...defaultAudio, events: { breath: { ...defaultCue, ref: 'builtin:breath-short' } } }), updatedAt: null
   };
 }

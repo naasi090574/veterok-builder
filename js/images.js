@@ -57,9 +57,19 @@ export async function saveFont(file) {
   return asset;
 }
 
-export async function prepareImages(games) {
+export function imageBlob(id) {
+  return access('readonly', store => store.get(id));
+}
+
+export function projectImageIds(game) {
+  return [game.backdrop?.asset, game.breath?.effect?.asset,
+    ...Object.values(game.decor ?? {}).flatMap(slot => [slot?.image, slot?.imageOff]),
+    ...game.elements.flatMap(element => [element.asset, element.breathExit?.asset])].filter(Boolean);
+}
+
+export async function prepareImages(games, extraIds = []) {
   const fonts = new Set(games.flatMap(game => Object.keys(game.decor?.fonts ?? {})));
-  const ids = new Set(games.flatMap(game => [...fonts, ...Object.values(game.decor ?? {}).flatMap(slot => [slot?.image, slot?.imageOff]), game.backdrop?.asset, game.breath?.effect?.asset, ...game.elements.flatMap(element => [element.asset, element.breathExit?.asset])]).filter(Boolean));
+  const ids = new Set([...fonts, ...extraIds.filter(Boolean), ...games.flatMap(projectImageIds)]);
   await Promise.all([...ids].filter(id => !urls.has(id)).map(async id => {
     register(id, await access('readonly', store => store.get(id)));
   }));
