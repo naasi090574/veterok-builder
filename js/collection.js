@@ -48,7 +48,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function collectionDialog(type, addImages) {
+export function collectionDialog(type, addImages, persistence) {
   const dialog = document.createElement('dialog');
   dialog.className = 'collection-dialog';
   dialog.setAttribute('aria-labelledby', 'collection-title');
@@ -68,7 +68,7 @@ export function collectionDialog(type, addImages) {
       </div>
       <p>Повышайте порог или расстояние, если соседние предметы сливаются. Для тонких объектов уменьшите минимальный размер или расстояние. Успешный повторный поиск заменит текущие области.</p>
     </details>
-    <p data-alpha></p><p role="status"></p><div class="crop-stage checker"></div>
+    <p data-alpha></p><div class="row"><p data-collection-save aria-live="polite"></p><button class="button secondary" data-command="retry-save" hidden>Повторить сохранение</button></div><p role="status"></p><div class="crop-stage checker"></div>
     <div class="row crop-dimensions" hidden>
       <label>X<input type="number" min="0" data-coordinate="x"></label>
       <label>Y<input type="number" min="0" data-coordinate="y"></label>
@@ -104,6 +104,11 @@ export function collectionDialog(type, addImages) {
   const list = dialog.querySelector('.crop-list');
   const results = [];
   let source;
+  let sourceFile;
+  let restoring = true;
+  let saveRevision = 0;
+  let savePending = false;
+  let saveFailed = false;
   let rectangle;
   let editing = -1;
   let start;
@@ -114,6 +119,91 @@ export function collectionDialog(type, addImages) {
   let searched = false;
   const zoom = dialog.querySelector('.crop-zoom');
   const split = dialog.querySelector('.crop-split');
+
+  const saveStatus = dialog.querySelector('[data-collection-save]');
+  dialog.hasPendingSave = () => busy || savePending || saveFailed;
+
+  function checkpoint() {
+    if (!sourceFile || restoring) return;
+    const revision = ++saveRevision;
+    const options = Object.fromEntries([...dialog.querySelectorAll('[data-option]')]
+      .filter(field => field.value && field.checkValidity()).map(field => [field.dataset.option, field.value]));
+    const pieces = results.map(({ url, ...item }) => item);
+    const state = {
+      frameVisible: !stage.querySelector('.crop-frame')?.hidden,
+      version: 1, file: sourceFile, pieces, options, rectangle, editing, serial, searched,
+      keepMask: dialog.querySelector('[data-keep-mask]').checked,
+      clearEdge: dialog.querySelector('[data-clear-edge]').checked,
+      splitting, axis: split.querySelector('[data-axis]').value, cut: split.querySelector('[data-cut]').value
+    };
+    savePending = true;
+    saveStatus.textContent = 'Сохранение...';
+    dialog.querySelector('[data-command=retry-save]').hidden = true;
+    persistence.save(state).then(() => {
+      if (revision !== saveRevision) return;
+      savePending = false;
+      saveFailed = false;
+      saveStatus.textContent = 'Все изменения сохранены';
+    }, () => {
+      if (revision !== saveRevision) return;
+      savePending = false;
+      saveFailed = true;
+      saveStatus.textContent = 'Не удалось сохранить коллекцию. Повторите сохранение или скачайте PNG.';
+      dialog.querySelector('[data-command=retry-save]').hidden = false;
+    });
+  }
+
+  async function showSource(file) {
+    source = await readImage(file);
+    sourceFile = file;
+    clearResults();
+    searched = false;
+    profile = alphaProfile(source.canvas.getContext('2d').getImageData(0, 0, source.canvas.width, source.canvas.height));
+    const format = new Intl.NumberFormat('ru', { style: 'percent', maximumFractionDigits: 2 });
+    dialog.querySelector('[data-alpha]').textContent = `Альфа: ${profile.min}–${profile.max} из 255 · прозрачные пиксели: ${format.format(profile.transparent)} · полупрозрачные: ${format.format(profile.partial)}.`;
+    const overlay = Object.assign(document.createElement('div'), { className: 'crop-overlay' });
+    overlay.setAttribute('aria-hidden', 'true');
+    stage.replaceChildren(source.canvas, overlay,
+      Object.assign(document.createElement('i'), { className: 'crop-frame' }),
+      Object.assign(document.createElement('i'), { className: 'crop-cut', hidden: true }));
+    dimensions.hidden = false;
+    setRectangle({ x: 0, y: 0, w: source.canvas.width, h: source.canvas.height });
+  }
+
+  async function restore() {
+    try {
+      const state = await persistence.load();
+      if (!state?.file || !dialog.open) return;
+      await showSource(state.file);
+      if (!dialog.open) return;
+      for (const field of dialog.querySelectorAll('[data-option]')) {
+        if (state.options?.[field.dataset.option] !== undefined) field.value = state.options[field.dataset.option];
+      }
+      for (const piece of state.pieces ?? []) results.push({ ...piece, url: URL.createObjectURL(piece.blob) });
+      searched = !!state.searched;
+      serial = state.serial ?? results.length;
+      editing = results[state.editing] ? state.editing : -1;
+      if (state.rectangle) setRectangle(state.rectangle);
+      dialog.querySelector('[data-clear-edge]').checked = !!state.clearEdge;
+      dialog.querySelector('[data-keep-mask]').checked = state.keepMask ?? true;
+      dialog.querySelector('[data-mask-option]').hidden = !results[editing]?.mask;
+      if (results[state.splitting]) {
+        splitting = state.splitting;
+        split.hidden = false;
+        dimensions.hidden = true;
+        split.querySelector('[data-axis]').value = state.axis;
+        split.querySelector('[data-cut]').value = state.cut;
+        showCut();
+      } else if (results.length && editing < 0 && !state.frameVisible) stage.querySelector('.crop-frame').hidden = true;
+      status.textContent = 'Коллекция восстановлена.';
+      saveStatus.textContent = 'Все изменения сохранены';
+    } catch {
+      status.textContent = 'Не удалось восстановить коллекцию.';
+    } finally {
+      restoring = false;
+      showResults();
+    }
+  }
 
   function percent({ x, y, w, h }) {
     const { width, height } = source.canvas;
@@ -189,7 +279,7 @@ export function collectionDialog(type, addImages) {
     dialog.querySelector('[data-command=download]').disabled = busy || !results.length;
     dialog.querySelector('[data-command=auto]').disabled = busy || !source;
     dialog.querySelector('[data-command=crop]').disabled = busy || !rectangle || splitting >= 0;
-    dialog.querySelector('input[type=file]').disabled = busy;
+    dialog.querySelector('input[type=file]').disabled = busy || restoring;
     dialog.querySelector('[data-command=auto]').textContent = searched ? 'Повторить поиск' : 'Найти отдельные объекты';
     count();
   }
@@ -294,12 +384,13 @@ export function collectionDialog(type, addImages) {
     showResults();
   }
 
-  async function run(operation) {
+  async function run(operation, persist = true) {
     if (busy) return;
     busy = true;
     updateButtons();
     try {
       await operation();
+      if (persist) checkpoint();
     } catch (error) {
       status.textContent = error.message || 'Не удалось обработать изображение.';
     } finally {
@@ -315,20 +406,7 @@ export function collectionDialog(type, addImages) {
       const file = field.files[0];
       field.value = '';
       run(async () => {
-        source = await readImage(file);
-        clearResults();
-        searched = false;
-        profile = alphaProfile(source.canvas.getContext('2d').getImageData(0, 0, source.canvas.width, source.canvas.height));
-        const format = new Intl.NumberFormat('ru', { style: 'percent', maximumFractionDigits: 2 });
-        dialog.querySelector('[data-alpha]').textContent = `Альфа: ${profile.min}–${profile.max} из 255 · прозрачные пиксели: ${format.format(profile.transparent)} · полупрозрачные: ${format.format(profile.partial)}.`;
-        const overlay = Object.assign(document.createElement('div'), { className: 'crop-overlay' });
-        overlay.setAttribute('aria-hidden', 'true');
-        stage.replaceChildren(source.canvas, overlay,
-          Object.assign(document.createElement('i'), { className: 'crop-frame' }),
-          Object.assign(document.createElement('i'), { className: 'crop-cut', hidden: true }));
-        dialog.querySelector('[data-mask-option]').hidden = true;
-        dimensions.hidden = false;
-        setRectangle({ x: 0, y: 0, w: source.canvas.width, h: source.canvas.height });
+        await showSource(file);
         status.textContent = 'Запустите поиск или выделите прямоугольник мышью. Координаты можно уточнить в полях.';
       });
     }
@@ -339,6 +417,7 @@ export function collectionDialog(type, addImages) {
       updateButtons();
     }
     if (field.hasAttribute('data-axis') && splitting >= 0) showCut();
+    if (field.type !== 'file') checkpoint();
   });
   split.addEventListener('input', () => { if (splitting >= 0) showCut(); });
 
@@ -357,7 +436,10 @@ export function collectionDialog(type, addImages) {
     const end = point(event);
     setRectangle({ x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), w: Math.abs(start.x - end.x), h: Math.abs(start.y - end.y) });
   });
-  stage.addEventListener('lostpointercapture', () => { start = null; });
+  stage.addEventListener('lostpointercapture', () => {
+    start = null;
+    checkpoint();
+  });
 
   dialog.addEventListener('click', event => {
     const button = event.target.closest('[data-command]');
@@ -366,6 +448,7 @@ export function collectionDialog(type, addImages) {
     const item = results[index];
     switch (button.dataset.command) {
       case 'auto': run(autoSearch); break;
+      case 'retry-save': checkpoint(); break;
       case 'crop':
         run(async () => {
           const previous = results[editing];
@@ -392,11 +475,13 @@ export function collectionDialog(type, addImages) {
         dialog.querySelector('[data-clear-edge]').checked = item.clearEdge;
         status.textContent = 'Уточните область и нажмите «Сохранить область».';
         stage.scrollIntoView({ block: 'nearest' });
+        checkpoint();
         break;
       case 'select-all':
       case 'select-none':
         for (const result of results) result.selected = button.dataset.command === 'select-all';
         showResults();
+        checkpoint();
         break;
       case 'zoom':
         zoom.hidden = false;
@@ -417,8 +502,9 @@ export function collectionDialog(type, addImages) {
         updateButtons();
         status.textContent = 'Выберите направление линии, уточните её положение и разделите область.';
         stage.scrollIntoView({ block: 'nearest' });
+        checkpoint();
         break;
-      case 'split-cancel': clearSplit(); updateButtons(); break;
+      case 'split-cancel': clearSplit(); updateButtons(); checkpoint(); break;
       case 'split-apply':
         run(async () => {
           if (results.length >= 150) throw new Error('В одной коллекции можно подготовить до 150 фрагментов.');
@@ -453,18 +539,28 @@ export function collectionDialog(type, addImages) {
         results.splice(index, 1);
         editing = -1;
         showResults();
+        checkpoint();
         break;
       case 'png': download(item.blob, `${item.name}.png`); break;
-      case 'download': run(async () => download(await zipPng(results), 'Коллекция.zip')); break;
+      case 'download': run(async () => download(await zipPng(results), 'Коллекция.zip'), false); break;
       case 'add': run(async () => {
         await addImages(results.filter(result => result.selected), type);
         dialog.close();
       }); break;
     }
   });
+  function preventLeave(event) {
+    if (busy || restoring || savePending) event.preventDefault();
+    else if (saveFailed && !confirm('Коллекция ещё не сохранена. Закрыть её?')) event.preventDefault();
+  }
+  dialog.addEventListener('cancel', preventLeave);
+  dialog.addEventListener('submit', preventLeave);
   dialog.addEventListener('close', () => {
-    clearResults();
+    if (!busy) clearResults();
+    persistence.close();
     dialog.remove();
   }, { once: true });
+  updateButtons();
+  restore();
   return dialog;
 }

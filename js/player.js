@@ -10,7 +10,7 @@ const preview = params.has('preview');
 const id = params.get('id');
 const game = preview ? getPreview() : id ? await games.get(id) : demoGame();
 const back = preview
-  ? `./index.html?resume=1#editor/${escape(encodeURIComponent(game?.updatedAt || game?.id === 'demo' ? game.id : 'new'))}`
+  ? `./index.html?resume=1#editor/${escape(encodeURIComponent(game?.id ?? 'new'))}`
   : './index.html#home';
 
 if (!game) {
