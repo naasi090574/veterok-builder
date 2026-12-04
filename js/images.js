@@ -35,7 +35,7 @@ function register(id, blob) {
 }
 
 export async function prepareImages(games) {
-  const ids = new Set(games.flatMap(game => [game.backdrop?.asset, ...game.elements.map(element => element.asset)]).filter(Boolean));
+  const ids = new Set(games.flatMap(game => [game.backdrop?.asset, game.breath?.effect?.asset, ...game.elements.flatMap(element => [element.asset, element.breathExit?.asset])]).filter(Boolean));
   await Promise.all([...ids].filter(id => !urls.has(id)).map(async id => {
     register(id, await access('readonly', store => store.get(id)));
   }));

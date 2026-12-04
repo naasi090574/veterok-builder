@@ -1,3 +1,5 @@
+import { breathSettings, orderedBreath } from './breath.js';
+import { breathPanel, editorBreathPlan } from './breath-panel.js';
 import { inheritedMotion, isDynamic, makeCopies, motionDefaults, populationDefaults, positionIn, resolveArea } from './dynamics.js';
 import { areaOverlay, motionPanel, populationPanel } from './dynamics-panel.js';
 import { bindMotionArea } from './motion-area.js';
@@ -168,15 +170,17 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   }
 
   function library() {
-    const options = category === 'background'
+    const options = category === 'breath' ? '' : category === 'background'
       ? Object.entries(backgrounds).map(([id, label]) => `<button data-background="${id}" aria-pressed="${game.background === id}" type="button"><i class="swatch ${id}"></i>${label}</button>`).join('')
       : `<button data-action="add" type="button">${icon('plus', 16)} ${categories[category].sample}</button>`;
     return `<aside class="editor-panel library" aria-label="Материалы редактора">
       <div class="panel-heading"><h2>Материалы</h2><button class="icon-button" data-action="left" aria-label="Свернуть материалы">${icon('panel', 17)}</button></div>
       <div class="category-list">${Object.entries(categories).map(([key, item]) =>
-        `<button type="button" data-category="${key}" aria-pressed="${key === category}">${icon(item.icon, 17)}${item.label}</button>`).join('')}</div>
-      <div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div>
-        ${imageOptions(category, game.backdrop)}</div>
+        `<button type="button" data-category="${key}" aria-pressed="${key === category}">${icon(item.icon, 17)}${item.label}</button>`).join('')}
+        <button class="breath-nav" data-category="breath" aria-pressed="${category === 'breath'}" type="button">${icon('wind', 17)}Механика выдохов</button>
+      </div>
+      ${category === 'breath' ? breathPanel(game, selected) : `<div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div>
+        ${imageOptions(category, game.backdrop)}</div>`}
       ${layers(game.elements, selected, multi)}
     </aside>`;
   }
@@ -209,9 +213,6 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       </div>` : ''}
       ${operations}</fieldset></div>
       <div class="panel-section"><fieldset class="object-fields" ${canEdit ? '' : 'disabled'}><legend>Поведение</legend>
-      ${element.kinetics || !isDynamic(element) ? '' : select('Движение по выдоху', 'motion', element.motion, { none: 'Нет', rise: 'Вверх', right: 'Вправо' })}
-      ${control('Механика выдохов · количество', 'breaths', element.breaths, 1, 20)}
-      ${select('Анимация исчезновения', 'exit', element.exit, { none: 'Нет', fade: 'Плавное исчезновение' })}
       <button class="button danger" data-action="remove">${icon('trash', 16)} ${multiple ? 'Удалить выбранные' : 'Удалить элемент'}</button></fieldset></div>` :
       '<div class="panel-section"><p>Выберите элемент на поле или добавьте его из материалов.</p></div>';
     return `<aside class="editor-panel inspector" aria-label="Настройки элемента">
@@ -239,7 +240,17 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function canvasView() {
     const overlay = motionOpen ? areaOverlay(resolveArea(motionForm, game.motionDefaults), drawingArea) : '';
-    return scene(game, { editor: true, selected, overlay });
+    let breathNumbers;
+    if (category === 'breath' && game.breath) {
+      const settings = breathSettings(game);
+      if (settings.mode !== 'object' && settings.grouping !== 'random') {
+        breathNumbers = editorBreathPlan(game).numbers;
+        if (settings.grouping === 'manual') {
+          for (const item of orderedBreath(game)) if (item.breathGroup) breathNumbers.set(item.id, item.breathGroup);
+        }
+      }
+    }
+    return scene(game, { editor: true, selected, overlay, breathNumbers });
   }
 
   function updatePopulation(action) {
@@ -341,10 +352,51 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     if (property) root.querySelector(`[data-property="${property}"]`)?.focus();
   }
 
+  function changeBreath(update) {
+    apply(draft => {
+      draft.breath = breathSettings(draft);
+      update(draft, draft.breath);
+    });
+  }
+
+  function selectedBreath(draft) {
+    return draft.elements.filter(element => isDynamic(element) && selected.has(element.id));
+  }
+
+  async function importBreathAsset(file, scope) {
+    if (!file || importing) return;
+    importing = true;
+    const ids = new Set(selected);
+    try {
+      const { blob, original, name } = await readImage(file, { pixels: false });
+      const [{ asset }] = await saveImages([{ blob, original, name }]);
+      if (!current) return;
+      changeBreath((draft, settings) => {
+        if (scope === 'common') Object.assign(settings.effect, { kind: 'replace', asset });
+        else for (const item of draft.elements.filter(element => isDynamic(element) && ids.has(element.id))) {
+          item.breathExit = { ...item.breathExit, kind: 'replace', asset };
+        }
+      });
+    } catch (error) {
+      status = error.message || 'Не удалось сохранить изображение для замены.';
+      if (current) render();
+    } finally { importing = false; }
+  }
+
   async function click(event) {
     const button = event.target.closest('button');
     if (!button || !game) return;
     const { piece, background, action, layer, id } = button.dataset;
+    if (button.dataset.breathOrder) {
+      changeBreath((draft, settings) => {
+        const ids = orderedBreath(draft).map(item => item.id);
+        const index = ids.indexOf(id);
+        const next = index + Number(button.dataset.breathOrder);
+        if (index >= 0 && ids[next]) [ids[index], ids[next]] = [ids[next], ids[index]];
+        settings.order = ids;
+      });
+      return;
+    }
     if (layer === 'rename') {
       selected = new Set([id]);
       loadMotionForm();
@@ -380,6 +432,29 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       render();
     } else {
       switch (action) {
+        case 'breath-enable': changeBreath(() => {}); break;
+        case 'breath-toggle-selected':
+          changeBreath(draft => {
+            const items = selectedBreath(draft);
+            const enable = items.every(item => item.breathEnabled === false);
+            for (const item of items) item.breathEnabled = enable;
+          });
+          break;
+        case 'breath-assign':
+        case 'breath-auto-group': {
+          const field = root.querySelector('[data-breath-group-input]');
+          if (action === 'breath-assign' && (!field.value || !field.reportValidity())) break;
+          changeBreath(draft => {
+            for (const item of selectedBreath(draft)) {
+              if (action === 'breath-assign') item.breathGroup = field.valueAsNumber;
+              else delete item.breathGroup;
+            }
+          });
+          break;
+        }
+        case 'breath-use-common':
+          changeBreath(draft => { for (const item of selectedBreath(draft)) delete item.breathExit; });
+          break;
         case 'populate':
         case 'shuffle':
         case 'resize-population':
@@ -540,7 +615,21 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function change(event) {
     const field = event.target;
-    if (field.dataset.source) {
+    if (field.dataset.breathUpload) {
+      importBreathAsset(field.files[0], field.dataset.breathUpload);
+      field.value = '';
+    } else if (field.dataset.breath || field.dataset.exit) {
+      if (!field.checkValidity() || (field.type === 'number' && !field.value)) {
+        render();
+        return;
+      }
+      const value = field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value;
+      changeBreath((draft, settings) => {
+        if (field.dataset.breath) settings[field.dataset.breath] = value;
+        else if (field.dataset.scope === 'common') settings.effect[field.dataset.exit] = value;
+        else for (const item of selectedBreath(draft)) item.breathExit = { ...item.breathExit, [field.dataset.exit]: value };
+      });
+    } else if (field.dataset.source) {
       const sources = new Set(population.sources);
       if (field.checked) sources.add(field.dataset.source);
       else sources.delete(field.dataset.source);

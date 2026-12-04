@@ -1,3 +1,4 @@
+import { startBreathGame } from './breath-player.js';
 import { animateMotion } from './motion.js';
 import { prepareImages } from './images.js';
 import { demoGame } from './model.js';
@@ -18,7 +19,8 @@ if (!game) {
   root.innerHTML = '<div class="content"><h1>Игра недоступна</h1><a class="button secondary" href="./index.html#games">Мои игры</a></div>';
 } else {
   await prepareImages([game]).catch(() => {});
-  start();
+  if (game.breath) startBreathGame(root, game, { back, preview, embedded: window.top !== window || params.has('embed') });
+  else start();
 }
 
 function start() {
@@ -38,7 +40,7 @@ function start() {
   const progress = root.querySelector('[data-progress]');
   const pieces = new Map([...root.querySelectorAll('[data-piece]')].map(piece => [piece.dataset.piece, piece]));
 
-  const resetMotion = animateMotion(root.querySelector('.scene'), game.elements, pieces, game.motionDefaults);
+  const motion = animateMotion(root.querySelector('.scene'), game.elements, pieces, game.motionDefaults);
 
   function update() {
     for (const element of reactive) {
@@ -78,6 +80,6 @@ function start() {
 
   breath.addEventListener('click', advance);
   for (const element of game.elements.filter(item => item.type === 'button')) pieces.get(element.id)?.addEventListener('click', advance);
-  root.querySelector('[data-reset]').addEventListener('click', () => { count = 0; resetMotion(); update(); breath.focus(); });
+  root.querySelector('[data-reset]').addEventListener('click', () => { count = 0; motion.reset(); update(); breath.focus(); });
   update();
 }

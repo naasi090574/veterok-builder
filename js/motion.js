@@ -113,7 +113,7 @@ function areaClip(frame, { pieceWidth, pieceHeight }) {
 export function animateMotion(stage, elements, nodes, common) {
   const active = elements.filter(item => item.type === 'dynamic' && item.kinetics && nodes.has(item.id) &&
     (item.kinetics.direction !== 'none' || ['sway', 'spin', 'jump', 'pulse'].some(key => item.kinetics[key])));
-  if (!active.length) return () => {};
+  if (!active.length) return { reset() {}, pause() {}, freeze() {} };
   const tracks = active.map(item => ({ item, node: nodes.get(item.id), state: createMotion(item, common) }));
   for (const { node } of tracks) node.classList.add('is-animated');
   function measure() {
@@ -136,11 +136,13 @@ export function animateMotion(stage, elements, nodes, common) {
   observer.observe(stage);
   for (const { node } of tracks) observer.observe(node);
   let previous;
+  let paused = false;
+  const frozen = new Set();
   function frame(now) {
     const dt = Math.min(0.05, (now - (previous ?? now)) / 1000);
     previous = now;
     for (const { item, node, state, geometry } of tracks) {
-      if (!geometry.width || !geometry.height) continue;
+      if (paused || frozen.has(item.id) || !geometry.width || !geometry.height) continue;
       const value = advanceMotion(state, dt, geometry);
       node.style.setProperty('--move-x', `${value.x - item.x * geometry.width / 100}px`);
       node.style.setProperty('--move-y', `${value.y - item.y * geometry.height / 100}px`);
@@ -151,8 +153,13 @@ export function animateMotion(stage, elements, nodes, common) {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  return () => {
-    for (const track of tracks) track.state = createMotion(track.item, common);
-    previous = undefined;
+  return {
+    reset() {
+      frozen.clear();
+      for (const track of tracks) track.state = createMotion(track.item, common);
+      previous = undefined;
+    },
+    pause(value) { paused = value; },
+    freeze(id, value) { if (value) frozen.add(id); else frozen.delete(id); }
   };
 }
