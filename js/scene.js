@@ -25,14 +25,19 @@ export function pieceStyle(element) {
 
 export function scene(game, { selected, editor = false, interactive = false } = {}) {
   const [width, height] = formats[game.format] ?? formats['16:9'];
-  const elements = game.elements.filter(element => !element.hidden && (editor || element.type !== 'sound')).map(element => {
+  const visible = game.elements.filter(element => !element.hidden && (editor || element.type !== 'sound'));
+  const isSelected = element => selected instanceof Set ? selected.has(element.id) : selected === element.id;
+  const elements = visible.map(element => {
     const tag = editor || (interactive && element.type === 'button') ? 'button' : 'div';
-    const active = selected instanceof Set ? selected.has(element.id) : selected === element.id;
+    const active = isSelected(element);
     const scalable = ['dynamic', 'static'].includes(element.type) && !element.locked;
     const handles = editor && active && scalable ? ['nw', 'ne', 'sw', 'se'].map(corner =>
       `<i class="resize-handle resize-${corner}" data-resize="${corner}" aria-hidden="true"></i>`).join('') : '';
     return `<${tag} class="piece piece-${escape(element.type)} ${active ? 'is-selected' : ''} ${element.asset ? 'has-image' : ''}" data-piece="${escape(element.id)}" style="${pieceStyle(element)}" ${tag === 'button' ? `type="button" aria-label="${escape(element.text)}" aria-pressed="${active}"` : ''}><span class="piece-art">${artwork(element)}</span>${handles}</${tag}>`;
   }).join('');
+  const rotateHandles = editor ? visible.filter(element => isSelected(element) && !element.locked &&
+    ['dynamic', 'static'].includes(element.type)).map(element =>
+    `<span class="rotate-handle ${element.x > 70 ? 'rotate-handle-left' : ''}" data-rotate="${escape(element.id)}" style="${pieceStyle(element)}" title="Перетащите для вращения · Shift: шаг 15°" aria-hidden="true">${icon('redo', 16)}</span>`).join('') : '';
   const backdrop = game.backdrop;
   const color = /^#[0-9a-f]{6}$/i.test(backdrop?.color) ? backdrop.color : 'transparent';
   const fit = backdrop?.fit === 'cover' ? 'cover' : 'contain';
@@ -40,6 +45,6 @@ export function scene(game, { selected, editor = false, interactive = false } = 
   const background = backdrop?.kind === 'image' ? `<img class="scene-background" alt="" draggable="false" src="${escape(imageUrl(backdrop.asset))}" style="object-fit:${fit};transform:scale(${scale})">` : '';
   const scenery = backdrop ? '' : '<i class="scenery sun"></i><i class="scenery hill hill-back"></i><i class="scenery hill hill-front"></i><i class="scenery wind-line"></i>';
   return `<div class="scene scene-${backdrop ? 'custom' : escape(game.background)}" style="--ratio:${width}/${height};--scene-width:${width / height * 65}vh;--backdrop:${color}">
-    ${scenery}${background}${elements}
+    ${scenery}${background}${elements}${rotateHandles}
   </div>`;
 }

@@ -225,3 +225,27 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .collection-dialog input[type=file] { max-width: 100%; }
 .editor-project-actions { margin-bottom: 12px; }
 .canvas-foot [data-editor-status]:empty { display: none; }
+.rotate-handle {
+  position: absolute;
+  z-index: 1;
+  left: clamp(15px, calc(var(--x) + max(23px, var(--size) / 2 + 11px)), calc(100% - 15px));
+  top: clamp(15px, calc(var(--y) - 22px), calc(100% - 15px));
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border: 2px solid #087562;
+  border-radius: 50%;
+  color: #087562;
+  background: white;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.rotate-handle-left {
+  left: clamp(15px, calc(var(--x) - max(23px, var(--size) / 2 + 11px)), calc(100% - 15px));
+}
+.rotate-handle:active { cursor: grabbing; }
+.rotation-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.rotation-tools .button { padding-inline: 8px; }

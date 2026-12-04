@@ -1,3 +1,4 @@
+import { normalizeRotation } from './rotation.js';
 import { createAutosave } from './autosave.js';
 import { prepareImages, readImage, saveImages } from './images.js';
 import { collectionDialog } from './collection.js';
@@ -188,6 +189,13 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       <div class="field-grid">${control('Размер, %', 'size', element.size, 5, 100)}${control('Поворот, °', 'rotation', element.rotation, -360, 360)}
       ${control('Положение X, %', 'x', element.x, 0, 100)}${control('Положение Y, %', 'y', element.y, 0, 100)}</div>
       ${control('Прозрачность, %', 'opacity', element.opacity, 0, 100)}
+      ${images ? `<div class="rotation-tools" role="group" aria-label="Шаговый поворот">
+        <button class="button secondary" data-action="rotate-step" data-degrees="-15" aria-label="Повернуть влево на 15°">−15°</button>
+        <button class="button secondary" data-action="rotate-step" data-degrees="-1" aria-label="Повернуть влево на 1°">−1°</button>
+        <button class="button secondary" data-action="rotate-step" data-degrees="1" aria-label="Повернуть вправо на 1°">+1°</button>
+        <button class="button secondary" data-action="rotate-step" data-degrees="15" aria-label="Повернуть вправо на 15°">+15°</button>
+        <button class="button secondary" data-action="rotate-reset">Сбросить угол</button>
+      </div>` : ''}
       ${operations}</fieldset></div>
       <div class="panel-section"><fieldset class="object-fields" ${canEdit ? '' : 'disabled'}><legend>Поведение</legend>
       ${select('Движение', 'motion', element.motion, { none: 'Нет', rise: 'Вверх', right: 'Вправо' })}
@@ -199,10 +207,16 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       <div class="panel-heading"><h2>Настройки элемента</h2><button class="icon-button" data-action="right" aria-label="Свернуть настройки">${icon('panel', 17)}</button></div>${settings}</aside>`;
   }
 
+  function inspectedElement() {
+    return game.elements.find(item => selected.has(item.id) && !item.locked && objectCategory(item.type)) ??
+      game.elements.find(item => selected.has(item.id) && !item.locked) ??
+      game.elements.find(item => selected.has(item.id));
+  }
+
   function render() {
     const focus = document.activeElement;
     const property = root.contains(focus) ? focus.dataset.property : null;
-    const element = game.elements.find(item => selected.has(item.id));
+    const element = inspectedElement();
     root.innerHTML = `
       <div class="editor-toolbar">
         <a class="icon-button" href="#games" aria-label="Назад к списку игр" title="Назад">${icon('back')}</a>
@@ -288,6 +302,14 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           apply(draft => {
             draft.elements = draft.elements.filter(element => !selected.has(element.id) || element.locked);
             selected = new Set(draft.elements.filter(element => selected.has(element.id)).map(element => element.id));
+          });
+          break;
+        case 'rotate-step':
+        case 'rotate-reset':
+          editSelected(item => {
+            if (objectCategory(item.type)) {
+              item.rotation = action === 'rotate-reset' ? 0 : normalizeRotation(item.rotation + Number(button.dataset.degrees));
+            }
           });
           break;
         case 'flip-x':
@@ -434,7 +456,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       apply(draft => { draft[field.dataset.game] = field.value; });
     } else if (field.dataset.property) {
       const key = field.dataset.property;
-      const element = game.elements.find(item => selected.has(item.id) && (!item.locked || key === 'text'));
+      const element = inspectedElement();
+      if (element?.locked && key !== 'text') return;
       if (!element) return;
       if (field.checkValidity() && (field.type !== 'number' || field.value !== '')) {
         const value = field.type === 'number' ? field.valueAsNumber : field.value.trim() || categories[element.type].sample;
@@ -486,6 +509,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     if (!selected.has(id)) selected = new Set([id]);
     const updates = new Map(changes.map(item => [item.id, item]));
     apply(draft => { draft.elements = draft.elements.map(item => updates.get(item.id) ?? item); });
+  }, changes => {
+    const field = root.querySelector('[data-property=rotation]');
+    const item = changes.find(element => element.id === inspectedElement()?.id);
+    if (field && item) field.value = item.rotation;
   });
   function beforeUnload(event) {
     if (!autosave.volatile && !importing && !dialog?.hasPendingSave?.()) return;
