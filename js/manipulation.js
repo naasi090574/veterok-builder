@@ -80,9 +80,9 @@ export function bindManipulation(root, getElements, getSelection, commit, showRo
 
   function finish(event) {
     if (!gesture || event.pointerId !== gesture.pointer) return;
-    const { id, changes, members, nodes, handles, rotate } = gesture;
+    const { id, changes, members, nodes, handles, rotate, corner } = gesture;
     gesture = undefined;
-    if (event.type === 'pointerup' && changes) commit(id, changes);
+    if (event.type === 'pointerup' && changes) commit(id, changes, rotate ? 'rotate' : corner ? 'resize' : 'move');
     else {
       paint(members, nodes, handles);
       if (rotate) showRotation(members);
