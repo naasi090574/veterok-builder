@@ -2,42 +2,7 @@ import { bitmapCanvas, imageAccept, png, readImage } from './images.js';
 import { escape } from './scene.js';
 import { zipPng } from './zip.js';
 
-function regions(canvas) {
-  const { width, height } = canvas;
-  const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
-  const seen = new Uint8Array(width * height);
-  const queue = new Uint32Array(width * height);
-  const boxes = [];
-  for (let first = 0; first < seen.length; first++) {
-    if (seen[first] || !data[first * 4 + 3]) continue;
-    let count = 1;
-    let minX = width, minY = height, maxX = 0, maxY = 0;
-    seen[first] = 1;
-    queue[0] = first;
-    for (let index = 0; index < count; index++) {
-      const pixel = queue[index];
-      const x = pixel % width;
-      const y = Math.floor(pixel / width);
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x);
-      maxY = Math.max(maxY, y);
-      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
-        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
-          const next = ny * width + nx;
-          if (seen[next] || !data[next * 4 + 3]) continue;
-          seen[next] = 1;
-          queue[count++] = next;
-        }
-      }
-    }
-    boxes.push({ x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 });
-    if (boxes.length > 150) return [];
-  }
-  if (boxes.length < 2 || boxes.some((a, i) => boxes.slice(i + 1).some(b =>
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h))) return [];
-  return boxes;
-}
+import { alphaProfile, collectionDefaults, searchCollection } from './collection-search.js';
 
 // Remove a uniform color connected to the crop boundary. Interior colors
 // separated by the object's contour are left intact.
@@ -86,21 +51,49 @@ function download(blob, name) {
 export function collectionDialog(type, addImages) {
   const dialog = document.createElement('dialog');
   dialog.className = 'collection-dialog';
+  dialog.setAttribute('aria-labelledby', 'collection-title');
   dialog.innerHTML = `
-    <div class="row"><h2>Разделить коллекцию</h2><form method="dialog"><button class="button secondary">Закрыть</button></form></div>
-    <p>Загрузите изображение с отдельными предметами. Если они соприкасаются, выделите области вручную.</p>
+    <div class="row"><h2 id="collection-title">Разделить коллекцию</h2><form method="dialog"><button class="button secondary">Закрыть</button></form></div>
+    <p>Загрузите коллекцию и проверьте рамки. Если два предмета попали в одну область, разделите её по линии.</p>
     <div class="row"><label>Изображение коллекции <input type="file" accept="${imageAccept}"></label>
     <button class="button secondary" data-command="auto" disabled>Найти отдельные объекты</button></div>
-    <p role="status"></p><div class="crop-stage checker"></div>
+    <details class="crop-search">
+      <summary>Настройки поиска</summary>
+      <div class="row crop-search-fields">
+        <label>Чувствительность определения объектов<select data-option="sensitivity"><option value="low">Низкая · меньше следов</option><option value="normal" selected>Обычная</option><option value="high">Высокая · больше мягких краёв</option></select></label>
+        <label>Порог прозрачности (альфа 1–255)<input type="number" min="1" max="255" value="${collectionDefaults.threshold}" data-option="threshold"></label>
+        <label>Минимальный размер объекта, пикселей<input type="number" min="1" max="1000000" value="${collectionDefaults.minArea}" data-option="minArea"></label>
+        <label>Расстояние между объектами, пикселей<input type="number" min="0" max="6" value="${collectionDefaults.separation}" data-option="separation"></label>
+        <label>Прозрачный отступ, пикселей<input type="number" min="0" max="64" value="${collectionDefaults.padding}" data-option="padding"></label>
+      </div>
+      <p>Повышайте порог или расстояние, если соседние предметы сливаются. Для тонких объектов уменьшите минимальный размер или расстояние. Успешный повторный поиск заменит текущие области.</p>
+    </details>
+    <p data-alpha></p><p role="status"></p><div class="crop-stage checker"></div>
     <div class="row crop-dimensions" hidden>
       <label>X<input type="number" min="0" data-coordinate="x"></label>
       <label>Y<input type="number" min="0" data-coordinate="y"></label>
       <label>Ширина<input type="number" min="1" data-coordinate="w"></label>
       <label>Высота<input type="number" min="1" data-coordinate="h"></label>
       <label class="crop-clean"><input type="checkbox" data-clear-edge> Убрать однотонный фон по краю</label>
+      <label class="crop-clean" data-mask-option hidden><input type="checkbox" data-keep-mask checked> Сохранять контур поиска</label>
       <button class="button secondary" data-command="crop">Сохранить область</button>
     </div>
+    <div class="row crop-split" hidden>
+      <label>Линия разреза<select data-axis><option value="x">Вертикальная</option><option value="y">Горизонтальная</option></select></label>
+      <label>Положение линии<input type="range" min="1" max="99" value="50" data-cut></label>
+      <button class="button secondary" data-command="split-apply">Разделить на два</button>
+      <button class="button secondary" data-command="split-cancel">Отмена</button>
+    </div>
+    <div class="row crop-selection">
+      <strong data-count>Областей: 0</strong>
+      <button class="button secondary" data-command="select-all" disabled>Выбрать все</button>
+      <button class="button secondary" data-command="select-none" disabled>Снять выделение</button>
+    </div>
     <div class="crop-list"></div>
+    <section class="crop-zoom" hidden>
+      <div class="row"><strong data-zoom-title></strong><button class="button secondary" data-command="zoom-close">Закрыть увеличение</button></div>
+      <div class="checker"><img alt=""></div>
+    </section>
     <div class="row"><button class="button primary" data-command="add" disabled>Добавить выбранные на поле</button>
     <button class="button secondary" data-command="download" disabled>Скачать все PNG (ZIP)</button></div>`;
   document.body.append(dialog);
@@ -116,15 +109,78 @@ export function collectionDialog(type, addImages) {
   let start;
   let busy = false;
   let serial = 0;
+  let profile;
+  let splitting = -1;
+  let searched = false;
+  const zoom = dialog.querySelector('.crop-zoom');
+  const split = dialog.querySelector('.crop-split');
+
+  function percent({ x, y, w, h }) {
+    const { width, height } = source.canvas;
+    return { left: `${100 * x / width}%`, top: `${100 * y / height}%`,
+      width: `${100 * w / width}%`, height: `${100 * h / height}%` };
+  }
+
+  function paintFrames() {
+    const overlay = stage.querySelector('.crop-overlay');
+    if (!overlay) return;
+    overlay.replaceChildren(...results.map((item, index) => {
+      const frame = document.createElement('span');
+      frame.className = item.selected ? 'crop-detected selected' : 'crop-detected';
+      Object.assign(frame.style, percent(item.box));
+      frame.textContent = index + 1;
+      return frame;
+    }));
+  }
+
+  function count() {
+    const picked = results.filter(item => item.selected).length;
+    dialog.querySelector('[data-count]').textContent = `Областей: ${results.length} · выбрано: ${picked}`;
+    dialog.querySelector('[data-command=select-all]').disabled = busy || picked === results.length;
+    dialog.querySelector('[data-command=select-none]').disabled = busy || !picked;
+  }
+
+  function closeZoom() {
+    zoom.hidden = true;
+    zoom.querySelector('img').removeAttribute('src');
+  }
+
+  function clearSplit() {
+    splitting = -1;
+    split.hidden = true;
+    dimensions.hidden = !source;
+    const guide = stage.querySelector('.crop-cut');
+    if (guide) guide.hidden = true;
+  }
+
+  function cutPosition(box) {
+    const axis = split.querySelector('[data-axis]').value;
+    const size = axis === 'x' ? box.w : box.h;
+    const ratio = split.querySelector('[data-cut]').valueAsNumber / 100;
+    return { axis, size, offset: Math.max(1, Math.min(size - 1, Math.round(size * ratio))) };
+  }
+
+  function showCut() {
+    const box = results[splitting].box;
+    const { axis, size, offset } = cutPosition(box);
+    const guide = stage.querySelector('.crop-cut');
+    guide.hidden = size < 2;
+    split.querySelector('[data-command=split-apply]').disabled = size < 2;
+    const line = axis === 'x' ? { ...box, x: box.x + offset, w: 0 } : { ...box, y: box.y + offset, h: 0 };
+    Object.assign(guide.style, percent(line));
+    guide.classList.toggle('horizontal', axis === 'y');
+  }
 
   function showResults() {
     list.innerHTML = results.map((item, index) => `<div class="crop-card">
-      <img class="checker" src="${escape(item.url)}" alt="">
-      <label><input type="checkbox" data-index="${index}" ${item.selected ? 'checked' : ''}> ${escape(item.name)}</label>
+      <button class="crop-thumbnail checker" data-command="zoom" data-index="${index}" aria-label="Увеличить область ${index + 1}"><img src="${escape(item.url)}" alt=""></button>
+      <label><input type="checkbox" data-index="${index}" ${item.selected ? 'checked' : ''}> ${index + 1}. ${escape(item.name)}</label>
       <button class="button secondary" data-command="edit" data-index="${index}">Область</button>
+      <button class="button secondary" data-command="split" data-index="${index}">Разделить</button>
       <button class="button secondary" data-command="png" data-index="${index}">PNG</button>
       <button class="button secondary" data-command="remove" data-index="${index}">Удалить</button>
     </div>`).join('');
+    paintFrames();
     updateButtons();
   }
 
@@ -132,8 +188,10 @@ export function collectionDialog(type, addImages) {
     dialog.querySelector('[data-command=add]').disabled = busy || !results.some(item => item.selected);
     dialog.querySelector('[data-command=download]').disabled = busy || !results.length;
     dialog.querySelector('[data-command=auto]').disabled = busy || !source;
-    dialog.querySelector('[data-command=crop]').disabled = busy || !rectangle;
+    dialog.querySelector('[data-command=crop]').disabled = busy || !rectangle || splitting >= 0;
     dialog.querySelector('input[type=file]').disabled = busy;
+    dialog.querySelector('[data-command=auto]').textContent = searched ? 'Повторить поиск' : 'Найти отдельные объекты';
+    count();
   }
 
   function setRectangle(box) {
@@ -143,22 +201,96 @@ export function collectionDialog(type, addImages) {
     rectangle = { x, y, w: clamp(box.w, 1, width - x), h: clamp(box.h, 1, height - y) };
     for (const field of dimensions.querySelectorAll('[data-coordinate]')) field.value = rectangle[field.dataset.coordinate];
     const frame = stage.querySelector('.crop-frame');
-    Object.assign(frame.style, { left: `${100 * x / width}%`, top: `${100 * y / height}%`,
-      width: `${100 * rectangle.w / width}%`, height: `${100 * rectangle.h / height}%` });
+    frame.hidden = false;
+    Object.assign(frame.style, percent(rectangle));
   }
 
-  async function fragment(box, name, clearEdge = false) {
-    const canvas = bitmapCanvas(box.w, box.h);
-    canvas.getContext('2d').drawImage(source.canvas, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
-    if (clearEdge) clearEdgeColor(canvas);
+  async function fragment(box, name, { clearEdge = false, mask, padding = 0 } = {}) {
+    const crop = bitmapCanvas(box.w, box.h);
+    const context = crop.getContext('2d');
+    context.drawImage(source.canvas, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+    if (mask) {
+      const image = context.getImageData(0, 0, box.w, box.h);
+      const width = source.canvas.width;
+      let visible = false;
+      for (let y = 0; y < box.h; y++) {
+        const sourceRow = (box.y + y) * width + box.x;
+        for (let x = 0; x < box.w; x++) {
+          const index = (y * box.w + x) * 4 + 3;
+          if (mask.labels[sourceRow + x] !== mask.label) image.data[index] = 0;
+          else if (image.data[index]) visible = true;
+        }
+      }
+      if (!visible) throw new Error('В выбранной части нет пикселей объекта. Уточните границу или положение линии.');
+      context.putImageData(image, 0, 0);
+    }
+    if (clearEdge && !mask) clearEdgeColor(crop);
+    const canvas = padding ? bitmapCanvas(box.w + 2 * padding, box.h + 2 * padding) : crop;
+    if (padding) canvas.getContext('2d').drawImage(crop, padding, padding);
     const blob = await png(canvas);
-    return { blob, url: URL.createObjectURL(blob), name, box, clearEdge, selected: true };
+    return { blob, url: URL.createObjectURL(blob), name, box, clearEdge, mask, padding, selected: true };
+  }
+
+  function readOptions() {
+    const options = {};
+    for (const field of dialog.querySelectorAll('[data-option]')) {
+      if (!field.checkValidity() || !field.value) throw new Error('Проверьте значения в настройках поиска.');
+      options[field.dataset.option] = field.type === 'number' ? field.valueAsNumber : field.value;
+    }
+    return options;
+  }
+
+  async function autoSearch() {
+    const options = readOptions();
+    const image = source.canvas.getContext('2d').getImageData(0, 0, source.canvas.width, source.canvas.height);
+    const thresholdField = dialog.querySelector('[data-option=threshold]');
+    if (options.threshold === collectionDefaults.threshold && profile.max < options.threshold && profile.max > profile.min) {
+      options.threshold = Math.max(profile.min + 1, Math.round(profile.max * 0.55));
+      thresholdField.value = options.threshold;
+    }
+    let found = searchCollection(image, profile, options);
+    // If the default threshold yields one joined silhouette, try stricter
+    // thresholds before asking the user to cut the joined region.
+    if (found.boxes.length < 2 && options.threshold === collectionDefaults.threshold && profile.min < options.threshold) {
+      for (const threshold of [64, 96, 128, 160, 192]) {
+        if (threshold > profile.max) break;
+        const candidate = searchCollection(image, profile, { ...options, threshold });
+        if (candidate.boxes.length < 2 || candidate.covered < (found.covered ?? 0) * 0.6) continue;
+        found = candidate;
+        options.threshold = threshold;
+        thresholdField.value = threshold;
+        break;
+      }
+    }
+    searched = true;
+    if (!found.boxes.length) {
+      const reasons = {
+        threshold: profile.min === 255 ? 'Файл полностью непрозрачен: альфа всех пикселей равна 255.' : 'С этим порогом фон и предметы не разделяются по альфа-каналу.',
+        many: 'Найдено слишком много мелких областей. Увеличьте минимальный размер или порог.',
+        small: 'Нет областей заданного размера. Уменьшите порог или минимальный размер.'
+      };
+      status.textContent = `${reasons[found.reason]} Можно нарисовать область вручную.`;
+      return;
+    }
+    clearResults();
+    stage.querySelector('.crop-frame').hidden = true;
+    for (const box of found.boxes) {
+      const mask = { labels: found.labels, label: box.label };
+      results.push(await fragment(box, `Фрагмент ${++serial}`, { mask, padding: options.padding }));
+    }
+    status.textContent = found.reason === 'single'
+      ? 'Найдена одна общая область. Попробуйте увеличить порог или расстояние, либо разделите область по линии.'
+      : `Найдено областей: ${results.length}. Порог альфы: ${options.threshold}. Проверьте рамки и миниатюры в местах соприкосновения.`;
+    showResults();
   }
 
   function clearResults() {
     for (const item of results.splice(0)) URL.revokeObjectURL(item.url);
     editing = -1;
     serial = 0;
+    dialog.querySelector('[data-mask-option]').hidden = true;
+    clearSplit();
+    closeZoom();
     showResults();
   }
 
@@ -179,20 +311,36 @@ export function collectionDialog(type, addImages) {
 
   dialog.addEventListener('change', event => {
     const field = event.target;
-    if (field.type === 'file' && field.files.length) run(async () => {
-      source = await readImage(field.files[0]);
-      clearResults();
-      stage.replaceChildren(source.canvas, Object.assign(document.createElement('i'), { className: 'crop-frame' }));
-      dimensions.hidden = false;
-      setRectangle({ x: 0, y: 0, w: source.canvas.width, h: source.canvas.height });
-      status.textContent = 'Запустите поиск или выделите прямоугольник мышью. Координаты можно уточнить в полях.';
-    });
+    if (field.type === 'file' && field.files.length) {
+      const file = field.files[0];
+      field.value = '';
+      run(async () => {
+        source = await readImage(file);
+        clearResults();
+        searched = false;
+        profile = alphaProfile(source.canvas.getContext('2d').getImageData(0, 0, source.canvas.width, source.canvas.height));
+        const format = new Intl.NumberFormat('ru', { style: 'percent', maximumFractionDigits: 2 });
+        dialog.querySelector('[data-alpha]').textContent = `Альфа: ${profile.min}–${profile.max} из 255 · прозрачные пиксели: ${format.format(profile.transparent)} · полупрозрачные: ${format.format(profile.partial)}.`;
+        const overlay = Object.assign(document.createElement('div'), { className: 'crop-overlay' });
+        overlay.setAttribute('aria-hidden', 'true');
+        stage.replaceChildren(source.canvas, overlay,
+          Object.assign(document.createElement('i'), { className: 'crop-frame' }),
+          Object.assign(document.createElement('i'), { className: 'crop-cut', hidden: true }));
+        dialog.querySelector('[data-mask-option]').hidden = true;
+        dimensions.hidden = false;
+        setRectangle({ x: 0, y: 0, w: source.canvas.width, h: source.canvas.height });
+        status.textContent = 'Запустите поиск или выделите прямоугольник мышью. Координаты можно уточнить в полях.';
+      });
+    }
     if (field.dataset.coordinate) setRectangle({ ...rectangle, [field.dataset.coordinate]: field.valueAsNumber || 0 });
     if (field.dataset.index !== undefined) {
       results[Number(field.dataset.index)].selected = field.checked;
+      paintFrames();
       updateButtons();
     }
+    if (field.hasAttribute('data-axis') && splitting >= 0) showCut();
   });
+  split.addEventListener('input', () => { if (splitting >= 0) showCut(); });
 
   function point(event) {
     const bounds = stage.getBoundingClientRect();
@@ -200,7 +348,7 @@ export function collectionDialog(type, addImages) {
       y: (event.clientY - bounds.top) * source.canvas.height / bounds.height };
   }
   stage.addEventListener('pointerdown', event => {
-    if (!source || busy || event.button !== 0) return;
+    if (!source || busy || splitting >= 0 || event.button !== 0) return;
     start = point(event);
     stage.setPointerCapture(event.pointerId);
   });
@@ -217,42 +365,90 @@ export function collectionDialog(type, addImages) {
     const index = Number(button.dataset.index);
     const item = results[index];
     switch (button.dataset.command) {
-      case 'auto':
-        run(async () => {
-          const boxes = regions(source.canvas);
-          if (!boxes.length) {
-            status.textContent = 'Отдельные области не определены. Обведите каждый предмет вручную. Для однотонного фона можно включить удаление цвета по краю.';
-            return;
-          }
-          clearResults();
-          for (const box of boxes) results.push(await fragment(box, `Фрагмент ${++serial}`));
-          status.textContent = `Найдено областей: ${boxes.length}. Проверьте результаты: соприкасающиеся предметы могли попасть в одну область.`;
-          showResults();
-        });
-        break;
+      case 'auto': run(autoSearch); break;
       case 'crop':
         run(async () => {
           const previous = results[editing];
           if (!previous && results.length >= 150) throw new Error('В одной коллекции можно подготовить до 150 фрагментов.');
           const clearEdge = dialog.querySelector('[data-clear-edge]').checked;
-          const next = await fragment(rectangle, previous?.name ?? `Фрагмент ${++serial}`, clearEdge);
+          const mask = dialog.querySelector('[data-keep-mask]').checked ? previous?.mask : undefined;
+          const next = await fragment(rectangle, previous?.name ?? `Фрагмент ${++serial}`, { clearEdge, mask, padding: previous?.padding });
           if (previous) {
             URL.revokeObjectURL(previous.url);
             results[editing] = { ...next, selected: previous.selected };
           } else results.push(next);
           editing = -1;
+          dialog.querySelector('[data-mask-option]').hidden = true;
           status.textContent = 'Область сохранена. Можно выделить следующую.';
           showResults();
         });
         break;
       case 'edit':
+        clearSplit();
         editing = index;
+        dialog.querySelector('[data-mask-option]').hidden = !item.mask;
+        dialog.querySelector('[data-keep-mask]').checked = !!item.mask;
         setRectangle(item.box);
         dialog.querySelector('[data-clear-edge]').checked = item.clearEdge;
         status.textContent = 'Уточните область и нажмите «Сохранить область».';
         stage.scrollIntoView({ block: 'nearest' });
         break;
+      case 'select-all':
+      case 'select-none':
+        for (const result of results) result.selected = button.dataset.command === 'select-all';
+        showResults();
+        break;
+      case 'zoom':
+        zoom.hidden = false;
+        zoom.querySelector('[data-zoom-title]').textContent = `Область ${index + 1}`;
+        zoom.querySelector('img').src = item.url;
+        zoom.scrollIntoView({ block: 'nearest' });
+        zoom.querySelector('button').focus({ preventScroll: true });
+        break;
+      case 'zoom-close': closeZoom(); break;
+      case 'split':
+        editing = -1;
+        splitting = index;
+        split.hidden = false;
+        dialog.querySelector('[data-mask-option]').hidden = true;
+        setRectangle(item.box);
+        dimensions.hidden = true;
+        showCut();
+        updateButtons();
+        status.textContent = 'Выберите направление линии, уточните её положение и разделите область.';
+        stage.scrollIntoView({ block: 'nearest' });
+        break;
+      case 'split-cancel': clearSplit(); updateButtons(); break;
+      case 'split-apply':
+        run(async () => {
+          if (results.length >= 150) throw new Error('В одной коллекции можно подготовить до 150 фрагментов.');
+          const original = results[splitting];
+          const { axis, offset, size } = cutPosition(original.box);
+          if (size < 2) return;
+          const dimension = axis === 'x' ? 'w' : 'h';
+          const a = { ...original.box, [dimension]: offset };
+          const b = { ...original.box, [axis]: original.box[axis] + offset, [dimension]: size - offset };
+          const first = await fragment(a, original.name, original);
+          let second;
+          try {
+            second = await fragment(b, `Фрагмент ${++serial}`, original);
+          } catch (error) {
+            URL.revokeObjectURL(first.url);
+            throw error;
+          }
+          first.selected = second.selected = original.selected;
+          URL.revokeObjectURL(original.url);
+          results.splice(splitting, 1, first, second);
+          clearSplit();
+          closeZoom();
+          stage.querySelector('.crop-frame').hidden = true;
+          status.textContent = 'Область разделена на две. Остальные фрагменты сохранены.';
+          showResults();
+        });
+        break;
       case 'remove':
+        clearSplit();
+        closeZoom();
         URL.revokeObjectURL(item.url);
         results.splice(index, 1);
         editing = -1;

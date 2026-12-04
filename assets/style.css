@@ -206,3 +206,18 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .canvas-stage .piece-art { opacity: var(--opacity); }
 .crop-dimensions .crop-clean { display: flex; align-items: center; gap: 5px; }
 .crop-clean input { width: 17px; }
+.crop-search { padding: 8px 0; }
+.crop-search summary { cursor: pointer; font-weight: 650; }
+.crop-search-fields label, .crop-split label { display: grid; gap: 4px; font-size: 13px; }
+.crop-search-fields input { width: 9ch; }
+.crop-search p, .collection-dialog [data-alpha] { color: var(--muted); font-size: 13px; }
+.collection-dialog [role=status] { margin: 6px 0; }
+.crop-overlay { position: absolute; inset: 0; pointer-events: none; }
+.crop-detected { position: absolute; border: 1px solid #536a74; color: white; font-size: 10px; padding: 1px 3px; text-shadow: 0 1px 2px #000; }
+.crop-detected.selected { border: 2px solid #087562; font-weight: 750; background: #2a9b7915; }
+.crop-cut { position: absolute; border-left: 2px dashed #aa3b21; pointer-events: none; }
+.crop-cut.horizontal { border-left: 0; border-top: 2px dashed #aa3b21; }
+.crop-thumbnail { display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
+.crop-zoom > .checker { overflow: auto; max-height: 48vh; }
+.crop-zoom img { display: block; max-width: none; }
+.crop-zoom img[src] { min-width: 180px; }
