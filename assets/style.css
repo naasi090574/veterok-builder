@@ -223,3 +223,5 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .crop-zoom img[src] { min-width: 180px; }
 .collection-dialog .row > label,
 .collection-dialog input[type=file] { max-width: 100%; }
+.editor-project-actions { margin-bottom: 12px; }
+.canvas-foot [data-editor-status]:empty { display: none; }

@@ -1,3 +1,4 @@
+import { createAutosave } from './autosave.js';
 import { prepareImages, readImage, saveImages } from './images.js';
 import { collectionDialog } from './collection.js';
 import { bindManipulation } from './manipulation.js';
@@ -16,7 +17,7 @@ function select(label, key, value, options, attribute = 'data-property') {
     `<option value="${id}" ${id === value ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`;
 }
 
-export function mountEditor(root, routeId) {
+export function mountEditor(root, routeId, { createNew = false } = {}) {
   let game;
   let selected = new Set();
   let multi = false;
@@ -27,21 +28,46 @@ export function mountEditor(root, routeId) {
   let left = true;
   let right = true;
   let current = true;
-  let saving = false;
-  let savedSnapshot = '';
+  const autosave = createAutosave(snapshot => games.checkpoint(snapshot), message => {
+    const indicator = current && root.querySelector('[data-save-status]');
+    if (indicator) indicator.textContent = message;
+  });
+  let inputField;
+  let starting = false;
   const undo = [];
   const redo = [];
 
-  async function load() {
-    try {
-      const url = new URL(location.href);
-      const resume = url.searchParams.has('resume') ? getPreview() : null;
-      if (url.searchParams.has('resume')) {
-        url.searchParams.delete('resume');
-        history.replaceState(null, '', url);
+  function defaults() {
+    return { ...createGame(), format: readLocal('settings', {}).format ?? '16:9' };
+  }
+
+  function identify() {
+    const url = new URL(location.href);
+    url.searchParams.delete('resume');
+    url.hash = `editor/${encodeURIComponent(game.id)}`;
+    history.replaceState(null, '', url);
+    games.remember(game.id).catch(() => {
+      if (current) {
+        status = 'Не удалось сохранить выбор последнего проекта.';
+        render();
       }
-      game = resume ?? (routeId === 'new' ? { ...createGame(), format: readLocal('settings', {}).format ?? '16:9' }
-        : await games.get(decodeURIComponent(routeId)) ?? (routeId === 'demo' ? demoGame() : null));
+    });
+  }
+
+  async function load() {
+    let saveInitial = false;
+    try {
+      const implicit = !routeId || routeId === 'new';
+      const resume = new URL(location.href).searchParams.has('resume') ? getPreview() : null;
+      const id = createNew ? null : implicit ? await games.last() ?? resume?.id : decodeURIComponent(routeId);
+      const opened = id ? await games.open(id) : {};
+      game = opened.game ?? (resume?.id === id ? resume : null);
+      saveInitial = opened.needsCheckpoint || (!!game && !opened.game);
+      if (!game && id === 'demo') game = demoGame();
+      if (!game && !id && (implicit || createNew)) {
+        game = defaults();
+        saveInitial = true;
+      }
     } catch {
       game = null;
     }
@@ -50,34 +76,82 @@ export function mountEditor(root, routeId) {
       root.innerHTML = '<div class="content"><h1>Игра не найдена</h1><a class="button secondary" href="#games">Мои игры</a></div>';
       return;
     }
+    // Establish a recoverable project before replacing the generic editor URL.
+    if (saveInitial) autosave.save(game);
+    identify();
     await prepareImages([game]).catch(() => { status = 'Не удалось прочитать изображения черновика.'; });
+    if (!current) return;
     if (game.elements.length) selected.add(game.elements[0].id);
-    savedSnapshot = game.updatedAt ? JSON.stringify(await games.get(game.id)) : JSON.stringify(game);
-    if (current) render();
+    if (objectCategory(game.editorCollection)) category = game.editorCollection;
+    render();
+    if (objectCategory(game.editorCollection)) openCollection(game.editorCollection);
   }
 
-  function apply(change, refresh = true) {
+  function openCollection(type) {
+    const id = game.id;
+    if (game.editorCollection !== type) {
+      game.editorCollection = type;
+      autosave.save(game);
+    }
+    dialog = collectionDialog(type, addImages, {
+      load: () => games.collection(id, type),
+      save: state => games.saveCollection(id, type, state),
+      close: () => {
+        if (!current || game.id !== id) return;
+        delete game.editorCollection;
+        autosave.save(game);
+      }
+    });
+  }
+
+  async function newGame() {
+    if (starting || !confirm('Создать новую игру? Текущий черновик останется в разделе «Мои игры».')) return;
+    starting = true;
+    try {
+      if (!await autosave.flush() || !current) return;
+      game = defaults();
+      selected = new Set();
+      undo.length = 0;
+      redo.length = 0;
+      category = 'background';
+      status = '';
+      autosave.save(game);
+      identify();
+      render();
+    } finally {
+      starting = false;
+    }
+  }
+
+  function apply(change, refresh = true, field = null) {
     const previous = { game: structuredClone(game), selected: new Set(selected) };
     change(game);
     if (JSON.stringify(previous.game) === JSON.stringify(game)) return;
-    undo.push(previous);
+    if (!field || inputField !== field) undo.push(previous);
+    inputField = field;
     if (undo.length > 100) undo.shift();
     redo.length = 0;
     status = '';
+    autosave.save(game);
     if (refresh) {
       render();
     } else {
       root.querySelector('[data-action="undo"]').disabled = false;
       root.querySelector('[data-action="redo"]').disabled = true;
-      root.querySelector('[role=status]').textContent = 'Есть несохранённые изменения';
+      root.querySelector('[data-editor-status]').textContent = '';
     }
   }
 
   function travel(from, to) {
     if (!from.length) return;
     to.push({ game, selected: new Set(selected) });
+    const collection = game.editorCollection;
     ({ game, selected } = from.pop());
+    if (collection) game.editorCollection = collection;
+    else delete game.editorCollection;
+    inputField = null;
     status = '';
+    autosave.save(game);
     render();
   }
 
@@ -138,9 +212,14 @@ export function mountEditor(root, routeId) {
           <button class="icon-button" data-action="undo" aria-label="Отменить действие" title="Отменить действие" ${undo.length ? '' : 'disabled'}>${icon('undo', 18)}</button>
           <button class="icon-button" data-action="redo" aria-label="Повторить действие" title="Повторить действие" ${redo.length ? '' : 'disabled'}>${icon('redo', 18)}</button>
           <button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button>
-          <button class="button secondary" data-action="save" ${saving ? 'disabled' : ''}>Сохранить</button>
+          <button class="button secondary" data-action="save">Сохранить</button>
           <button class="button primary" data-action="publish">Опубликовать</button>
         </div>
+      </div>
+      <div class="row editor-project-actions">
+        <button class="button secondary" data-action="new">Новая игра</button>
+        <button class="button secondary" data-action="clear-field">Очистить игровое поле</button>
+        <button class="button secondary" data-action="reset-settings">Сбросить настройки</button>
       </div>
       <div class="editor-grid ${left ? '' : 'left-closed'} ${right ? '' : 'right-closed'}">
         ${left ? library() : ''}
@@ -149,31 +228,11 @@ export function mountEditor(root, routeId) {
           <div class="row">${select('Формат', 'format', game.format, Object.fromEntries(Object.keys(formats).map(key => [key, key])), 'data-game')}
           ${!right ? '<button class="button secondary" data-action="right">Настройки</button>' : ''}</div></div>
           <div class="canvas-stage">${scene(game, { editor: true, selected })}</div>
-          <div class="canvas-foot"><p role="status">${escape(status || (savedSnapshot === JSON.stringify(game) ? (game.updatedAt ? 'Черновик сохранён' : 'Черновик') : 'Есть несохранённые изменения'))}</p><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
+          <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p><p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
         </section>
         ${right ? inspector(element) : ''}
       </div>`;
     if (property) root.querySelector(`[data-property="${property}"]`)?.focus();
-  }
-
-  async function save() {
-    saving = true;
-    const snapshot = structuredClone(game);
-    const before = JSON.stringify(game);
-    render();
-    try {
-      const result = await games.save(snapshot);
-      if (JSON.stringify(game) === before) game = result;
-      savedSnapshot = JSON.stringify(result);
-      if (!current) return;
-      history.replaceState(null, '', `#editor/${encodeURIComponent(result.id)}`);
-      status = JSON.stringify(game) === savedSnapshot ? 'Черновик сохранён' : 'Есть несохранённые изменения';
-    } catch {
-      status = 'Не удалось сохранить черновик в браузере.';
-    } finally {
-      saving = false;
-      if (current) render();
-    }
   }
 
   async function click(event) {
@@ -259,8 +318,25 @@ export function mountEditor(root, routeId) {
             draft.backdrop = action === 'solid' ? { kind: 'color', color: draft.backdrop?.color ?? '#e4f4eb' } : { kind: 'transparent' };
           });
           break;
-        case 'collection':
-          dialog = collectionDialog(category, addImages);
+        case 'collection': openCollection(category); break;
+        case 'new': await newGame(); break;
+        case 'clear-field':
+          if (confirm('Удалить все объекты и фон с игрового поля? Действие можно отменить в этой вкладке.')) {
+            apply(draft => { draft.elements = []; draft.backdrop = { kind: 'transparent' }; selected.clear(); });
+          }
+          break;
+        case 'reset-settings':
+          if (confirm('Вернуть стандартный формат, масштаб и настройки объектов? Название, фон, изображения и порядок слоёв сохранятся.')) {
+            apply(draft => {
+              draft.format = defaults().format;
+              if (draft.backdrop?.kind === 'image') Object.assign(draft.backdrop, { fit: 'contain', scale: 100 });
+              for (const item of draft.elements) {
+                const initial = createElement(item.type);
+                const { size, rotation, opacity, motion, breaths, exit } = initial;
+                Object.assign(item, { size, rotation, opacity, motion, breaths, exit, flipX: false, flipY: false, hidden: false, locked: false });
+              }
+            });
+          }
           break;
         case 'preview':
           try {
@@ -271,18 +347,18 @@ export function mountEditor(root, routeId) {
             render();
           }
           break;
-        case 'save': if (!saving) await save(); break;
+        case 'save': await autosave.save(game); break;
         case 'publish': status = 'Публикация и встраивание в Genially появятся на следующем этапе.'; render(); break;
       }
     }
   }
 
-  function editSelected(update, refresh = true, includeLocked = false) {
+  function editSelected(update, refresh = true, includeLocked = false, field = null) {
     apply(draft => {
       for (const item of draft.elements) {
         if (selected.has(item.id) && (includeLocked || !item.locked)) update(item);
       }
-    }, refresh);
+    }, refresh, field);
   }
 
   async function addImages(images, type, replaceId) {
@@ -313,8 +389,8 @@ export function mountEditor(root, routeId) {
     try {
       for (const file of type === 'replace' || type === 'background' ? files.slice(0, 1) : files) {
         try {
-          const { blob, name } = await readImage(file, { pixels: false });
-          valid.push({ blob, name });
+          const { blob, original, name } = await readImage(file, { pixels: false });
+          valid.push({ blob, original, name });
         } catch (error) {
           failed.push(`${file.name}: ${error.message}`);
         }
@@ -336,16 +412,24 @@ export function mountEditor(root, routeId) {
       field.value = '';
     } else if (field.hasAttribute('data-multi')) {
       multi = field.checked;
-    } else if (field.hasAttribute('data-color')) {
+    } else {
+      updateField(field, false);
+      inputField = null;
+    }
+  }
+
+  function updateField(field, typing) {
+    if (field.hasAttribute('data-color')) {
       apply(draft => { draft.backdrop = { kind: 'color', color: field.value }; });
     } else if (field.hasAttribute('data-background-scale')) {
-      if (field.value && field.checkValidity()) apply(draft => { draft.backdrop.scale = field.valueAsNumber; });
-      else field.value = game.backdrop.scale ?? 100;
+      if (field.value && field.checkValidity()) apply(draft => { draft.backdrop.scale = field.valueAsNumber; }, !typing, typing ? field : null);
+      else if (!typing) field.value = game.backdrop.scale ?? 100;
+      if (typing) root.querySelector('.canvas-stage').innerHTML = scene(game, { editor: true, selected });
     } else if (field.hasAttribute('data-fit')) {
       apply(draft => { draft.backdrop.fit = field.value; });
     } else if (field.matches('[data-title]')) {
-      apply(draft => { draft.title = field.value.trim() || 'Новая игра'; }, false);
-      field.value = game.title;
+      apply(draft => { draft.title = field.value.trim() || 'Новая игра'; }, false, typing ? field : null);
+      if (!typing) field.value = game.title;
     } else if (field.dataset.game) {
       apply(draft => { draft[field.dataset.game] = field.value; });
     } else if (field.dataset.property) {
@@ -354,7 +438,7 @@ export function mountEditor(root, routeId) {
       if (!element) return;
       if (field.checkValidity() && (field.type !== 'number' || field.value !== '')) {
         const value = field.type === 'number' ? field.valueAsNumber : field.value.trim() || categories[element.type].sample;
-        editSelected(item => { item[key] = value; }, false, key === 'text');
+        editSelected(item => { item[key] = value; }, false, key === 'text', typing ? field : null);
         root.querySelector('.canvas-stage').innerHTML = scene(game, { editor: true, selected });
         const label = [...root.querySelectorAll('.layer-list [data-piece]')].find(button => button.dataset.piece === element.id);
         if (label && key === 'text') {
@@ -365,8 +449,13 @@ export function mountEditor(root, routeId) {
           }
         }
       }
-      field.value = element[key];
+      if (!typing) field.value = element[key];
     }
+  }
+
+  function input(event) {
+    const field = event.target;
+    if (field.matches('input[data-title], input[data-property], input[data-background-scale]')) updateField(field, true);
   }
 
   function dropTarget(event) {
@@ -398,11 +487,18 @@ export function mountEditor(root, routeId) {
     const updates = new Map(changes.map(item => [item.id, item]));
     apply(draft => { draft.elements = draft.elements.map(item => updates.get(item.id) ?? item); });
   });
-  const listeners = { click, change, dragover, dragleave, drop };
+  function beforeUnload(event) {
+    if (!autosave.volatile && !importing && !dialog?.hasPendingSave?.()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }
+  window.addEventListener('beforeunload', beforeUnload);
+  const listeners = { click, change, input, dragover, dragleave, drop };
   for (const [type, handler] of Object.entries(listeners)) root.addEventListener(type, handler);
   load();
   return () => {
     current = false;
+    window.removeEventListener('beforeunload', beforeUnload);
     dialog?.close();
     detachManipulation();
     for (const [type, handler] of Object.entries(listeners)) root.removeEventListener(type, handler);

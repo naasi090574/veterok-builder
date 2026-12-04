@@ -13,6 +13,7 @@ const sections = [
 ];
 let dispose;
 let renderId = 0;
+let createOnOpen = false;
 
 function nav(key) {
   const [, label, symbol] = sections.find(item => item[0] === key);
@@ -41,7 +42,7 @@ function shell(content) {
 }
 
 const shortcuts = [
-  ['editor/new', 'Создать игру', 'Соберите дыхательное упражнение на игровом поле.', 'plus', 'mint'],
+  ['editor', 'Создать игру', 'Соберите дыхательное упражнение на игровом поле.', 'plus', 'mint'],
   ['games', 'Мои игры', 'Откройте сохранённые игры и черновики.', 'games', 'blue'],
   ['materials', 'Мои материалы', 'Просмотрите изображения и другие элементы для игр.', 'folder', 'sand']
 ];
@@ -49,17 +50,17 @@ const shortcuts = [
 function home() {
   return `<section class="hero">
     <div class="hero-copy"><h1>Ветерок</h1><p>Конструктор дыхательной гимнастики</p>
-    <div class="hero-actions"><a class="button primary-light" href="#editor/new">${icon('plus', 18)} Создать игру</a><a class="button hero-secondary" href="./game.html">${icon('play', 16)} Играть в демо</a></div></div>
+    <div class="hero-actions"><a class="button primary-light" href="#editor" data-create-game>${icon('plus', 18)} Создать игру</a><a class="button hero-secondary" href="./game.html">${icon('play', 16)} Играть в демо</a></div></div>
   </section>
   <section class="quick"><h2>Быстрый доступ</h2><div class="cards">${shortcuts.map(([href, title, copy, symbol, color]) => `
-    <a class="card shortcut" href="#${href}"><div class="shortcut-top"><span class="tile-icon ${color}">${icon(symbol, 24)}</span><span class="card-arrow">${icon('arrow', 18)}</span></div>
+    <a class="card shortcut" href="#${href}" ${href === 'editor' ? 'data-create-game' : ''}><div class="shortcut-top"><span class="tile-icon ${color}">${icon(symbol, 24)}</span><span class="card-arrow">${icon('arrow', 18)}</span></div>
     <h3>${title}</h3><p>${copy}</p></a>`).join('')}</div></section>
   <section class="demo-strip card"><span class="tile-icon mint">${icon('wind', 23)}</span><div><h3>Воздушный змей</h3><p>Демонстрационное упражнение</p></div><a class="button secondary" href="#editor/demo">Открыть в редакторе ${icon('arrow', 16)}</a></section>`;
 }
 
 function gameList(list) {
   const items = [...list, ...(!list.some(game => game.id === 'demo') ? [demoGame()] : [])];
-  return `<div class="page-heading"><div><h1>Мои игры</h1><p>Черновики и демонстрационное упражнение</p></div><a class="button primary" href="#editor/new">${icon('plus', 18)} Создать игру</a></div>
+  return `<div class="page-heading"><div><h1>Мои игры</h1><p>Черновики и демонстрационное упражнение</p></div><a class="button primary" href="#editor" data-create-game>${icon('plus', 18)} Создать игру</a></div>
     <div class="cards">${items.map(game => `<article class="card game-card">
       ${scene(game)}<div class="game-card-body"><h2>${escape(game.title)}</h2>
       <p>${game.updatedAt ? 'Сохранено в этом браузере' : 'Демонстрационная игра'}</p>
@@ -102,7 +103,18 @@ async function render() {
   const views = { home, games: () => gameList(list), materials, settings, profile, editor: () => '' };
   root.innerHTML = shell(views[page]());
   const main = root.querySelector('main');
-  if (page === 'editor') dispose = mountEditor(main, location.hash.slice(1).split('/')[1] ?? 'new');
+  if (page === 'editor') dispose = mountEditor(main, location.hash.slice(1).split('/')[1], { createNew: createOnOpen });
+  createOnOpen = false;
+  for (const link of root.querySelectorAll('[data-create-game]')) {
+    link.addEventListener('click', async event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const last = await games.last();
+      if (!link.isConnected || (last && !confirm('Создать новую игру? Текущий черновик останется в разделе «Мои игры».'))) return;
+      createOnOpen = true;
+      location.hash = '#editor';
+    });
+  }
 
   root.querySelector('.mobile-menu').addEventListener('click', event => {
     const open = root.querySelector('.layout').classList.toggle('nav-open');

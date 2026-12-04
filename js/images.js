@@ -47,7 +47,10 @@ export async function saveImages(images) {
   await new Promise((resolve, reject) => {
     const transaction = db.transaction('images', 'readwrite');
     const store = transaction.objectStore('images');
-    for (const { id, blob } of records) store.put(blob, id);
+    for (const { id, blob, original } of records) {
+      store.put(blob, id);
+      if (original) store.put(original, `original:${id}`);
+    }
     transaction.oncomplete = resolve;
     transaction.onabort = () => reject(transaction.error);
   });
@@ -120,7 +123,7 @@ export async function readImage(file, { pixels = true } = {}) {
     if (!pixels && extension !== 'svg') return { blob, name };
     const canvas = bitmapCanvas(image.naturalWidth, image.naturalHeight);
     canvas.getContext('2d').drawImage(image, 0, 0);
-    return { canvas, blob: extension === 'svg' ? await png(canvas) : blob, name };
+    return { canvas, blob: extension === 'svg' ? await png(canvas) : blob, original: extension === 'svg' ? file : undefined, name };
   } finally {
     URL.revokeObjectURL(url);
   }
