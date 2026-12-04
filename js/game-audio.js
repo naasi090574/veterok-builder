@@ -5,7 +5,7 @@ import { readLocal } from './storage.js';
 
 const musicToken = Symbol('music');
 
-export function gameAudio(game, stage, status) {
+export function gameAudio(game, stage, status, customControl) {
   const config = audioSettings(game);
   const engine = createAudioEngine({
     library: config.library, volumes: config.volumes,
@@ -22,7 +22,7 @@ export function gameAudio(game, stage, status) {
     button.setAttribute('aria-pressed', String(engine.muted));
     button.setAttribute('aria-label', engine.muted ? 'Включить звук' : 'Выключить звук');
     button.title = button.getAttribute('aria-label') + ' (M)';
-    button.innerHTML = engine.muted ? `${icon('sound', 20)}<span aria-hidden="true">×</span>` : icon('sound', 20);
+    button.innerHTML = customControl ? customControl.render(engine.muted) : engine.muted ? `${icon('sound', 20)}<span aria-hidden="true">×</span>` : icon('sound', 20);
   }
 
   function invoke(cue, bus, token) {
@@ -73,7 +73,9 @@ export function gameAudio(game, stage, status) {
     report();
   }
 
-  if (config.button.visible) {
+  if (customControl) {
+    button = customControl.node;
+  } else if (config.button.visible) {
     const positions = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
     const position = positions.includes(config.button.position) ? config.button.position : 'top-right';
     const size = Math.min(72, Math.max(28, Number(config.button.size) || 40));
@@ -81,10 +83,10 @@ export function gameAudio(game, stage, status) {
     button.type = 'button';
     button.className = `button sound-toggle sound-${position}`;
     button.style.setProperty('--sound-size', `${size}px`);
-    button.addEventListener('click', event => { event.stopPropagation(); toggle(); });
     stage.append(button);
-    report();
   }
+  button?.addEventListener('click', event => { event.stopPropagation(); toggle(); });
+  report();
   document.addEventListener('keydown', event => {
     if (event.code !== 'KeyM' || event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
       event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false])')) return;
@@ -120,12 +122,13 @@ export function gameAudio(game, stage, status) {
       token.end.length = 0;
     },
     cancel,
-    complete() {
+    complete(delay = 0) {
       if (completed) return;
       completed = true;
       if (!config.music.continue) engine.cancel(musicToken, config.music.fade);
       finishToken = { cancelled: false };
-      invoke(config.events.finish, 'finish', finishToken);
+      const cue = config.events.finish;
+      invoke(delay && cue ? { ...cue, timing: 'delay', delay: delay + (cue.timing === 'delay' ? cue.delay : 0) } : cue, 'finish', finishToken);
     },
     reopen() {
       if (!completed) return;

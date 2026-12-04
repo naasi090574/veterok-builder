@@ -1,3 +1,4 @@
+import { decoration, decorationMarkup, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
 import { gameAudio } from './game-audio.js';
 import { startBreathGame } from './breath-player.js';
 import { animateMotion } from './motion.js';
@@ -25,6 +26,8 @@ if (!game) {
 }
 
 function start() {
+  const customized = key => !!game.decor?.[key];
+  const breathStyle = decoration(game, 'breath');
   let count = 0;
   let audio;
   const reactive = game.elements.filter(element => ['dynamic', 'reward'].includes(element.type) || element.motion !== 'none' || element.exit !== 'none');
@@ -34,16 +37,23 @@ function start() {
     <h1>${escape(game.title)}</h1><div class="player-scene">${scene(game, { interactive: true })}</div>
     <div class="player-controls">
       <p>Зафиксируйте выдох кнопкой после упражнения.</p>
-      <div class="row"><button class="button primary" data-breath>${icon('wind', 19)} Отметить выдох</button><button class="button secondary" data-reset>Начать заново</button></div>
-      <p data-audio-status aria-live="polite"></p><p role="status" data-progress>Выдохи: 0 из ${target}</p>
+      <div class="row">${customized('breath') ? '' : `<button class="button primary" data-breath>${icon('wind', 19)} Отметить выдох</button>`}${customized('restart') ? '' : '<button class="button secondary" data-reset>Начать заново</button>'}</div>
+      <p data-audio-status aria-live="polite"></p><p role="status" data-progress ${customized('counter') ? 'class="sr-only"' : ''}>Выдохи: 0 из ${target}</p>
     </div>`;
-  const breath = root.querySelector('[data-breath]');
   const progress = root.querySelector('[data-progress]');
   const pieces = new Map([...root.querySelectorAll('[data-piece]')].map(piece => [piece.dataset.piece, piece]));
 
   const stage = root.querySelector('.scene');
   const motion = animateMotion(stage, game.elements, pieces, game.motionDefaults);
-  const sound = game.audio ? gameAudio(game, stage, root.querySelector('[data-audio-status]')) : null;
+  for (const key of ['breath', 'restart', 'sound', 'counter', 'reward']) {
+    if (customized(key)) stage.insertAdjacentHTML('beforeend', decorationMarkup(game, key));
+  }
+  const breath = root.querySelector('[data-breath], [data-breath-trigger]');
+  const rewardStyle = decoration(game, 'reward');
+  const reward = rewardPlayer(stage, game);
+  let completion;
+  const sound = game.audio || customized('sound') ? gameAudio(game, stage, root.querySelector('[data-audio-status]'),
+    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined) : null;
   const tokens = [];
   if (sound) stage.addEventListener('click', () => sound.activate());
 
@@ -58,17 +68,22 @@ function start() {
         piece.style.setProperty('--dx', x);
         piece.style.setProperty('--dy', y);
       }
-      piece.classList.toggle('faded', element.exit === 'fade' && ratio === 1);
-      if (element.type === 'reward') piece.hidden = ratio < 1;
+      piece.classList.toggle('faded', (element.exit === 'fade' && ratio === 1) || (element.type === 'dynamic' && count === target && customized('reward') && !rewardEnabled(rewardStyle)));
+      if (element.type === 'reward') piece.hidden = customized('reward') || ratio < 1;
     }
     progress.textContent = count === target ? 'Упражнение завершено' : `Выдохи: ${count} из ${target}`;
-    breath.disabled = count >= target;
+    if (breath) breath.disabled = count >= target;
+    paintCounter(stage.querySelector('[data-decoration=counter]'), decoration(game, 'counter'), count, target);
   }
 
   function advance() {
     if (count >= target) return;
     count += 1;
     update();
+    if (count === target) completion = setTimeout(() => {
+      reward(true);
+      sound?.complete(customized('reward') && rewardEnabled(rewardStyle) ? 1000 * Number(rewardStyle.delay) : 0);
+    }, 450);
     if (sound) {
       sound.activate();
       const cohort = reactive.filter(item => item.type === 'dynamic' && pieces.has(item.id));
@@ -77,7 +92,6 @@ function start() {
       sound.event('button', token);
       setTimeout(() => {
         sound.end(token);
-        if (count === target && tokens.at(-1) === token) sound.complete();
       }, 450);
     } else if (game.elements.some(element => element.type === 'sound') && readLocal('settings', {}).sound !== false && window.AudioContext) {
       audio ??= new AudioContext();
@@ -93,14 +107,30 @@ function start() {
     }
   }
 
-  breath.addEventListener('click', advance);
-  for (const element of game.elements.filter(item => item.type === 'button')) pieces.get(element.id)?.addEventListener('click', advance);
-  root.querySelector('[data-reset]').addEventListener('click', () => {
+  breath?.addEventListener('click', advance);
+  for (const element of game.elements.filter(item => item.type === 'button')) pieces.get(element.id)?.addEventListener('click', event => { event.stopPropagation(); advance(); });
+  if (customized('breath') && !breathStyle.visible) {
+    stage.addEventListener('click', event => {
+      if (event.target.closest('[data-hud-service]')) return;
+      if (breathStyle.fallback === 'field' || reactive.some(item => item.type === 'dynamic' && item.id === event.target.closest('[data-piece]')?.dataset.piece)) advance();
+    });
+    if (breathStyle.fallback === 'field') {
+      stage.tabIndex = 0;
+      stage.setAttribute('role', 'button');
+      stage.setAttribute('aria-label', 'Игровое поле: подуть');
+      stage.addEventListener('keydown', event => {
+        if (event.target !== stage || ![' ', 'Enter'].includes(event.key)) return;
+        event.preventDefault();
+        advance();
+      });
+    }
+  }
+  root.querySelector('[data-reset], [data-decoration=restart]')?.addEventListener('click', () => {
     sound?.activate();
     for (const token of tokens.splice(0)) sound?.cancel(token);
     sound?.restart();
     sound?.event('button');
-    count = 0; motion.reset(); update(); breath.focus();
+    clearTimeout(completion); count = 0; reward(false); motion.reset(); update(); breath?.focus();
   });
   update();
 }

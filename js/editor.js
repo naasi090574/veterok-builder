@@ -1,3 +1,5 @@
+import { decoration, decorationMarkup, effectiveBreathMode, paintCounter } from './decor.js';
+import { decorPanel, textPanel } from './decor-panel.js';
 import { audioSettings, defaultCue, removeSound } from './audio.js';
 import { createAudioEngine } from './audio-engine.js';
 import { audioCatalog, inspectAudio, saveAudio } from './audio-store.js';
@@ -11,7 +13,7 @@ import { areaOverlay, motionPanel, populationPanel } from './dynamics-panel.js';
 import { bindMotionArea } from './motion-area.js';
 import { normalizeRotation } from './rotation.js';
 import { createAutosave } from './autosave.js';
-import { prepareImages, readImage, saveImages } from './images.js';
+import { prepareImages, readImage, saveImages, saveFont } from './images.js';
 import { collectionDialog } from './collection.js';
 import { bindManipulation } from './manipulation.js';
 import { imageOptions, layers, objectCategory, uploadControl } from './editor-images.js';
@@ -36,6 +38,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   let dialog;
   let importing = false;
   let category = 'background';
+  let decorTab = 'breath';
+  let textStyleOpen = false;
   let catalog = [];
   let audioPreview;
   let audioIndex = 1;
@@ -243,16 +247,17 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   }
 
   function library() {
-    const options = category === 'breath' || (category === 'sound' && game.breath) ? '' : category === 'background'
+    const options = ['breath', 'decor'].includes(category) || (category === 'sound' && game.breath) ? '' : category === 'background'
       ? Object.entries(backgrounds).map(([id, label]) => `<button data-background="${id}" aria-pressed="${game.background === id}" type="button"><i class="swatch ${id}"></i>${label}</button>`).join('')
       : `<button data-action="add" type="button">${icon('plus', 16)} ${categories[category].sample}</button>`;
     return `<aside class="editor-panel library" aria-label="Материалы редактора">
       <div class="panel-heading"><h2>Материалы</h2><button class="icon-button" data-action="left" aria-label="Свернуть материалы">${icon('panel', 17)}</button></div>
       <div class="category-list">${Object.entries(categories).map(([key, item]) =>
         `<button type="button" data-category="${key}" aria-pressed="${key === category}">${icon(item.icon, 17)}${item.label}</button>`).join('')}
+        <button data-category="decor" aria-pressed="${category === 'decor'}" type="button">${icon('settings', 17)}Оформление игры</button>
         <button class="breath-nav" data-category="breath" aria-pressed="${category === 'breath'}" type="button">${icon('wind', 17)}Механика выдохов</button>
       </div>
-      ${category === 'breath' ? breathPanel(game, selected) : `<div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div>
+      ${category === 'breath' ? breathPanel(game, selected) : category === 'decor' ? '' : `<div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div>
         ${category === 'sound' ? '<p>Загрузка, прослушивание и назначение звуков находятся в разделе «Звуки» под игровым полем.</p>' : ''}
         ${imageOptions(category, game.backdrop)}</div>`}
       ${layers(game.elements, selected, multi)}
@@ -264,16 +269,16 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     const multiple = group.length > 1;
     const canEdit = group.some(item => !item.locked);
     const images = group.some(item => objectCategory(item.type) && !item.locked);
-    const operations = images ? `<div class="image-tools">
-      <button class="button secondary" data-action="flip-x">Отразить по горизонтали</button>
-      <button class="button secondary" data-action="flip-y">Отразить по вертикали</button>
+    const operations = (images || group.some(item => item.type === 'text' && !item.locked)) ? `<div class="image-tools">
+      ${images ? `<button class="button secondary" data-action="flip-x">Отразить по горизонтали</button>
+      <button class="button secondary" data-action="flip-y">Отразить по вертикали</button>` : ''}
       <button class="button secondary" data-action="duplicate">Дублировать</button>
       <button class="button secondary" data-action="front">На передний план</button>
       <button class="button secondary" data-action="back">На задний план</button>
-      ${!multiple ? uploadControl('Заменить изображение', 'replace') : ''}
+      ${images && !multiple ? uploadControl('Заменить изображение', 'replace') : ''}
     </div>` : '';
     const settings = element ? `
-      <div class="panel-section">${multiple ? `<p>Выбрано: ${group.length}</p>` : `<label>Название<input data-property="text" maxlength="120" value="${escape(element.text)}"></label>`}
+      <div class="panel-section">${multiple ? `<p>Выбрано: ${group.length}</p>` : `<label>${element.type === 'text' ? `Текст<textarea data-property="text" maxlength="600">${escape(element.text)}</textarea>` : `Название<input data-property="text" maxlength="120" value="${escape(element.text)}">`}</label>`}
       <fieldset class="object-fields" ${canEdit ? '' : 'disabled'}>
       <div class="field-grid">${control('Размер, %', 'size', element.size, 5, 100)}${control('Поворот, °', 'rotation', element.rotation, -360, 360)}
       ${control('Положение X, %', 'x', element.x, 0, 100)}${control('Положение Y, %', 'y', element.y, 0, 100)}</div>
@@ -285,7 +290,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         <button class="button secondary" data-action="rotate-step" data-degrees="15" aria-label="Повернуть вправо на 15°">+15°</button>
         <button class="button secondary" data-action="rotate-reset">Сбросить угол</button>
       </div>` : ''}
-      ${operations}</fieldset></div>
+      ${operations}${!multiple && element.type === 'text' ? textPanel(game, element, textStyleOpen) : ''}</fieldset></div>
       <div class="panel-section"><fieldset class="object-fields" ${canEdit ? '' : 'disabled'}><legend>Поведение</legend>
       <button class="button danger" data-action="remove">${icon('trash', 16)} ${multiple ? 'Удалить выбранные' : 'Удалить элемент'}</button></fieldset></div>` :
       '<div class="panel-section"><p>Выберите элемент на поле или добавьте его из материалов.</p></div>';
@@ -313,7 +318,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   }
 
   function canvasView() {
-    const overlay = motionOpen ? areaOverlay(resolveArea(motionForm, game.motionDefaults), drawingArea) : '';
+    const overlay = (motionOpen ? areaOverlay(resolveArea(motionForm, game.motionDefaults), drawingArea) : '') +
+      (category === 'decor' ? decorationMarkup(game, decorTab, true) : '');
     let breathNumbers;
     if (category === 'breath' && game.breath) {
       const settings = breathSettings(game);
@@ -324,7 +330,15 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         }
       }
     }
-    return scene(game, { editor: true, selected, overlay, breathNumbers });
+    const markup = scene(game, { editor: true, selected, overlay, breathNumbers });
+    if (category !== 'decor' || decorTab !== 'counter') return markup;
+    const template = document.createElement('template');
+    template.innerHTML = markup;
+    const config = decoration(game, 'counter');
+    const settings = game.breath && breathSettings(game);
+    const total = game.breath ? editorBreathPlan({ ...game, breath: { ...settings, mode: effectiveBreathMode(game, settings.mode) } }).groups.length : 6;
+    paintCounter(template.content.querySelector('[data-decoration=counter]'), config.mode === 'none' ? { ...config, mode: 'number' } : config, Math.min(2, total), total);
+    return template.innerHTML;
   }
 
   async function updatePopulation(action) {
@@ -423,6 +437,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           ${!right ? '<button class="button secondary" data-action="right">Настройки</button>' : ''}</div></div>
           <div class="canvas-stage">${canvasView()}</div>
           <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p><p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
+          ${category === 'decor' ? decorPanel(game, decorTab) : ''}
           ${category === 'sound' ? audioPanel(game, selected, catalog, audioOpen, audioIndex) : ''}
           ${populationPanel(game, population, populationOpen)}
           ${motionPanel(motionForm, motionOpen, drawingArea, game.elements.some(item => selected.has(item.id) && isDynamic(item)))}
@@ -567,9 +582,87 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     }, audioName ? 'Переименование звука' : 'Настройки звука');
   }
 
+  function changeDecor(scope, values, label = 'Оформление игры') {
+    apply(draft => {
+      if (scope === 'text') {
+        for (const item of draft.elements) {
+          if (selected.has(item.id) && !item.locked && item.type === 'text') item.textStyle = { ...item.textStyle, ...values };
+        }
+      } else {
+        draft.decor ??= {};
+        draft.decor[scope] = { ...draft.decor[scope], ...values };
+      }
+    }, true, null, label);
+  }
+
+  async function importDecor(file, scope, key) {
+    if (!file || importing) return;
+    const project = game.id;
+    const ids = new Set(selected);
+    importing = true;
+    try {
+      if (key === 'font') {
+        const font = await saveFont(file);
+        if (!current || game.id !== project) return;
+        apply(draft => {
+          draft.decor ??= {};
+          draft.decor.fonts = { ...draft.decor.fonts, [font]: file.name };
+          if (scope !== 'text') draft.decor[scope] = { ...draft.decor[scope], font };
+          else for (const item of draft.elements) {
+            if (ids.has(item.id) && !item.locked && item.type === 'text') item.textStyle = { ...item.textStyle, font };
+          }
+        }, true, null, 'Загрузка шрифта');
+      } else {
+        const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+        if (signature.join(',') !== '137,80,78,71,13,10,26,10') throw new Error('Выберите изображение PNG.');
+        const [{ asset }] = await saveImages([await readImage(file, { pixels: false })]);
+        if (current && game.id === project) changeDecor(scope, { [key]: asset }, 'Загрузка оформления');
+      }
+    } catch (error) {
+      status = error.message || 'Не удалось сохранить файл оформления.';
+    } finally {
+      importing = false;
+      if (current) render();
+    }
+  }
+
+  root.addEventListener('pointerdown', event => {
+    const node = event.target.closest('.decor-editing');
+    if (!node || event.button !== 0 || !game || protecting) return;
+    const scope = node.dataset.decoration;
+    const origin = decoration(game, scope);
+    const rect = node.closest('.scene').getBoundingClientRect();
+    const limit = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
+    let position;
+    const move = next => {
+      if (Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) < 3 && !position) return;
+      position = { x: limit(origin.x + 100 * (next.clientX - event.clientX) / rect.width),
+        y: limit(origin.y + 100 * (next.clientY - event.clientY) / rect.height) };
+      node.style.setProperty('--hud-x', `${position.x}%`);
+      node.style.setProperty('--hud-y', `${position.y}%`);
+    };
+    const finish = next => {
+      node.removeEventListener('pointermove', move);
+      node.removeEventListener('pointerup', finish);
+      node.removeEventListener('pointercancel', finish);
+      if (position && next.type === 'pointerup') changeDecor(scope, position, 'Перемещение оформления');
+      else if (position) render();
+    };
+    event.preventDefault();
+    node.setPointerCapture(event.pointerId);
+    node.addEventListener('pointermove', move);
+    node.addEventListener('pointerup', finish);
+    node.addEventListener('pointercancel', finish);
+  });
+
   async function click(event) {
     const button = event.target.closest('button');
     if (!button || !game || protecting) return;
+    if (button.dataset.decorTab) { decorTab = button.dataset.decorTab; render(); return; }
+    if (button.dataset.decorRemove) {
+      changeDecor(button.closest('[data-decor-scope]').dataset.decorScope, { [button.dataset.decorRemove]: null }, 'Удаление оформления');
+      return;
+    }
     if (button.dataset.audioPreview) { listen(button.dataset.audioPreview); return; }
     if (button.dataset.audioRemove) {
       stopAudioPreview();
@@ -849,7 +942,15 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function change(event) {
     const field = event.target;
-    if (field.dataset.audioUpload) {
+    if (field.dataset.decorUpload) {
+      importDecor(field.files[0], field.closest('[data-decor-scope]').dataset.decorScope, field.dataset.decorUpload);
+      field.value = '';
+    } else if (field.dataset.decorField) {
+      if (!field.checkValidity() || (field.type === 'number' && field.value === '')) { render(); return; }
+      const scope = field.closest('[data-decor-scope]').dataset.decorScope;
+      const value = field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value;
+      changeDecor(scope, { [field.dataset.decorField]: value }, scope === 'text' ? 'Стиль надписи' : 'Оформление игры');
+    } else if (field.dataset.audioUpload) {
       importSounds([...field.files], field.dataset.id);
       field.value = '';
     } else if (field.hasAttribute('data-audio-breath-index')) {
@@ -959,12 +1060,13 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       field.nextElementSibling.textContent = `${field.value}%`;
     }
     if (field.matches('input[type=range][data-kinetics]')) updateMotionField(field);
-    if (field.matches('input[data-title], input[data-property], input[data-background-scale]')) updateField(field, true);
+    if (field.matches('input[data-title], input[data-property], textarea[data-property], input[data-background-scale]')) updateField(field, true);
   }
 
   function toggle(event) {
     const panel = event.target;
     if (!root.contains(panel)) return;
+    if (panel.hasAttribute('data-decor-text')) textStyleOpen = panel.open;
     if (panel.dataset.audioSection) {
       if (panel.open) audioOpen.add(panel.dataset.audioSection);
       else audioOpen.delete(panel.dataset.audioSection);
@@ -1020,7 +1122,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   function shortcuts(event) {
     if (!game || protecting || dialog?.open || event.altKey || !(event.ctrlKey || event.metaKey)) return;
     const field = event.target.closest?.('input, textarea, select, [contenteditable]');
-    if (field && !field.matches('[data-title], [data-property], [data-background-scale], [data-breath], [data-exit], [data-population], [data-audio-volume], [data-audio-name], [data-color], [data-fit], [data-game]')) return;
+    if (field && !field.matches('[data-title], [data-property], [data-background-scale], [data-breath], [data-exit], [data-population], [data-audio-volume], [data-audio-name], [data-color], [data-fit], [data-game], [data-decor-field]')) return;
     if (event.code !== 'KeyZ' && event.code !== 'KeyY') return;
     event.preventDefault();
     travel(timeline.cursor + (event.code === 'KeyY' || event.shiftKey ? 1 : -1));

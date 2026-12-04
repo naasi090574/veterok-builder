@@ -22,7 +22,7 @@ export const backgrounds = { meadow: 'Мятный луг', sky: 'Ясное н�
 export function createElement(type) {
   return {
     id: crypto.randomUUID(), type, text: categories[type].sample,
-    x: 50, y: 42, size: 22, rotation: 0, opacity: 100,
+    x: 50, y: 42, ...(type === 'text' ? { textStyle: {} } : {}), size: 22, rotation: 0, opacity: 100,
     motion: type === 'dynamic' ? 'rise' : 'none', breaths: 3, exit: 'none'
   };
 }
