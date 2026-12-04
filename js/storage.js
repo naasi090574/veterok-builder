@@ -80,18 +80,111 @@ function journals() {
   }
 }
 
+const libraryKey = 'game-library';
+const emptyLibrary = () => ({ folders: {}, details: {}, removed: {}, layout: 'cards' });
+
+export async function libraryState() {
+  return await access('preferences', 'readonly', store => store.get(libraryKey)) ?? emptyLibrary();
+}
+
+export async function updateLibrary(update) {
+  let result, failure;
+  try {
+    await access('preferences', 'readwrite', store => {
+      const request = store.get(libraryKey);
+      request.onsuccess = () => {
+        result = request.result ?? emptyLibrary();
+        try {
+          update(result);
+          store.put(result, libraryKey);
+        } catch (error) {
+          failure = error;
+          store.transaction.abort();
+        }
+      };
+      return request;
+    });
+  } catch (error) {
+    throw failure ?? error;
+  }
+  return result;
+}
+
+export async function insertLibraryProject(project, details, collections) {
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['projects', 'preferences', 'collections'], 'readwrite', { durability: 'strict' });
+    const preferences = tx.objectStore('preferences');
+    const request = preferences.get(libraryKey);
+    request.onsuccess = () => {
+      const library = request.result ?? emptyLibrary();
+      library.details[project.id] = details;
+      preferences.put(library, libraryKey);
+      tx.objectStore('projects').add(project, project.id);
+      for (const [type, state] of Object.entries(collections)) {
+        if (state) tx.objectStore('collections').put(state, `${project.id}:${type}`);
+      }
+    };
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+  return project;
+}
+
+export async function eraseFromTrash(ids) {
+  const erased = new Set();
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction(['projects', 'preferences', 'collections'], 'readwrite', { durability: 'strict' });
+    const preferences = transaction.objectStore('preferences');
+    const request = preferences.get(libraryKey);
+    request.onsuccess = () => {
+      const library = request.result ?? emptyLibrary();
+      for (const id of ids) {
+        if (!Object.hasOwn(library.details, id) || !library.details[id].trashedAt) continue;
+        Object.defineProperty(library.removed, id, { value: true, enumerable: true });
+        erased.add(id);
+        delete library.details[id];
+        transaction.objectStore('projects').delete(id);
+        preferences.delete(`history:${id}`);
+        preferences.delete(`backups:${id}`);
+        for (const type of ['dynamic', 'static']) transaction.objectStore('collections').delete(`${id}:${type}`);
+      }
+      preferences.put(library, libraryKey);
+    };
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error);
+  });
+  try {
+    for (const id of erased) {
+      localStorage.removeItem(pendingPrefix + id);
+      localStorage.removeItem(key + 'pending-history:' + id);
+    }
+    const legacy = legacyGames();
+    if (legacy.some(item => erased.has(item.id))) writeLocal('games', legacy.filter(item => !erased.has(item.id)));
+    if (erased.has(readLocal('last-project', null))) localStorage.removeItem(key + 'last-project');
+  } catch { /* IndexedDB tombstones exclude inaccessible legacy rows. */ }
+}
+
+function unavailable(library, id) {
+  return Object.hasOwn(library.removed, id) ||
+    (Object.hasOwn(library.details, id) && !!library.details[id].trashedAt);
+}
+
 // IndexedDB stores the complete project. A synchronous metadata journal
 // bridges navigation or reload before the IndexedDB transaction completes.
 export const games = {
-  async list() {
-    const records = await access('projects', 'readonly', store => store.getAll()).catch(() => []);
+  async list({ trash = false } = {}) {
+    const [records, library] = await Promise.all([access('projects', 'readonly', store => store.getAll()), libraryState()]);
     const byId = new Map();
     for (const item of [...legacyGames(), ...records, ...journals()]) {
+      if (Object.hasOwn(library.removed, item.id) || unavailable(library, item.id) !== trash) continue;
       byId.set(item.id, latest([item, byId.get(item.id)]));
     }
     return [...byId.values()].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
   },
   async open(id) {
+    if (unavailable(await libraryState(), id)) return { blocked: true };
     const { stored, record } = await readBundle(id).catch(() => ({}));
     const game = latest([stored, pending(id), legacyGames().find(item => item.id === id)]);
     const inTransit = readLocal('pending-history:' + id, null);
@@ -103,13 +196,14 @@ export const games = {
       historyChangedElsewhere: !!record && !compatible && inTransit?.updatedAt !== game?.updatedAt };
   },
   async get(id) {
+    if (unavailable(await libraryState(), id)) return null;
     const stored = await access('projects', 'readonly', store => store.get(id)).catch(() => null);
     return latest([stored, pending(id), legacyGames().find(item => item.id === id)]);
   },
   async last() {
     const id = readLocal('last-project', null) ??
       await access('preferences', 'readonly', store => store.get('last')).catch(() => null);
-    if (id) return id;
+    if (id && !unavailable(await libraryState(), id)) return id;
     return (await this.list())[0]?.id;
   },
   async remember(id) {
@@ -130,8 +224,13 @@ export const games = {
     const saved = openDatabase().then(db => new Promise((resolve, reject) => {
       const transaction = db.transaction(['projects', 'preferences'], 'readwrite', { durability: 'strict' });
       const projects = transaction.objectStore('projects');
+      const library = transaction.objectStore('preferences').get(libraryKey);
       const previous = projects.get(snapshot.id);
       previous.onsuccess = () => {
+        if (Object.hasOwn(library.result?.removed ?? {}, snapshot.id)) {
+          transaction.abort();
+          return;
+        }
         if (!previous.result || latest([snapshot, previous.result]) === snapshot) {
           projects.put(snapshot, snapshot.id);
           if (record) transaction.objectStore('preferences').put(record, `history:${snapshot.id}`);

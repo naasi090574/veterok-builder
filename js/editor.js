@@ -1,3 +1,4 @@
+import { detailsFor, duplicateGame } from './game-library-store.js';
 import { decoration, decorationMarkup, effectiveBreathMode, paintCounter } from './decor.js';
 import { decorPanel, textPanel } from './decor-panel.js';
 import { audioSettings, defaultCue, removeSound } from './audio.js';
@@ -20,7 +21,7 @@ import { imageOptions, layers, objectCategory, uploadControl } from './editor-im
 import { icon } from './icons.js';
 import { backgrounds, categories, createElement, createGame, demoGame, formats } from './model.js';
 import { escape, scene } from './scene.js';
-import { games, getPreview, readLocal, storePreview } from './storage.js';
+import { games, libraryState, getPreview, readLocal, storePreview } from './storage.js';
 
 function control(label, key, value, min, max) {
   return `<label>${label}<input type="number" data-property="${key}" min="${min}" max="${max}" value="${Number(value)}"></label>`;
@@ -91,9 +92,9 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       const opened = id ? await games.open(id) : {};
       timeline = opened.history ?? emptyHistory();
       if (opened.historyChangedElsewhere) status = 'Черновик изменён другой версией редактора. История продолжится с сохранённого состояния.';
-      game = opened.game ?? (resume?.id === id ? resume : null);
+      game = opened.game ?? (!opened.blocked && resume?.id === id ? resume : null);
       saveInitial = opened.needsCheckpoint || (!!game && !opened.game);
-      if (!game && id === 'demo') game = demoGame();
+      if (!game && id === 'demo' && !opened.blocked) game = demoGame();
       if (!game && !id && (implicit || createNew)) {
         game = defaults();
         saveInitial = true;
@@ -419,7 +420,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           <button class="button secondary" data-action="history" aria-expanded="${historyOpen}" aria-controls="editor-history">История изменений</button>
           <button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button>
           <button class="button secondary" data-action="save">Сохранить</button>
-          <button class="button primary" data-action="publish">Опубликовать</button>
+          <button class="button secondary" data-action="save-as">Сохранить как</button>
         </div>
       </div>
       <div class="row editor-project-actions">
@@ -881,7 +882,19 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           }
           break;
         case 'save': await autosave.save(game); break;
-        case 'publish': status = 'Публикация и встраивание в Genially появятся на следующем этапе.'; render(); break;
+        case 'save-as': {
+          const title = prompt('Название копии игры', `${game.title} (копия)`)?.trim();
+          if (!title || importing || !await autosave.flush() || !current) break;
+          importing = true;
+          try {
+            const copy = await duplicateGame(game, detailsFor(await libraryState(), game.id), title.slice(0, 120));
+            if (current) location.hash = `editor/${encodeURIComponent(copy.id)}`;
+          } catch {
+            status = 'Не удалось сохранить копию игры.';
+            if (current) render();
+          } finally { importing = false; }
+          break;
+        }
       }
     }
   }
@@ -1138,7 +1151,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   const listeners = { click, change, input, dragover, dragleave, drop };
   for (const [type, handler] of Object.entries(listeners)) root.addEventListener(type, handler);
   load();
-  return () => {
+  function dispose() {
     current = false;
     stopAudioPreview();
     window.removeEventListener('beforeunload', beforeUnload);
@@ -1148,5 +1161,16 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     root.removeEventListener('toggle', toggle, true);
     detachManipulation();
     for (const [type, handler] of Object.entries(listeners)) root.removeEventListener(type, handler);
+  }
+  dispose.flush = () => {
+    if (protecting || importing || dialog?.hasPendingSave?.()) {
+      status = 'Дождитесь сохранения материалов перед переходом.';
+      const feedback = root.querySelector('[data-editor-status]');
+      if (feedback) feedback.textContent = status;
+      return Promise.resolve(false);
+    }
+    return autosave.flush();
   };
+  dispose.projectHash = () => game ? `#editor/${encodeURIComponent(game.id)}` : '#editor';
+  return dispose;
 }
