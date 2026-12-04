@@ -1,3 +1,4 @@
+import { prepareImages } from './images.js';
 import { icon } from './icons.js';
 import { demoGame, formats } from './model.js';
 import { games, readLocal, writeLocal } from './storage.js';
@@ -96,6 +97,7 @@ async function render() {
   dispose = undefined;
   const page = route();
   const list = page === 'games' ? await games.list() : [];
+  await prepareImages(list).catch(() => {});
   if (id !== renderId) return;
   const views = { home, games: () => gameList(list), materials, settings, profile, editor: () => '' };
   root.innerHTML = shell(views[page]());
