@@ -352,7 +352,11 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function canvasView() {
     const overlay = (motionOpen ? areaOverlay(resolveArea(motionForm, game.motionDefaults), drawingArea) : '') +
-      (category === 'decor' ? decorationMarkup(game, decorTab, true) : '');
+      ['breath', 'restart', 'sound', 'counter', ...(category === 'decor' && decorTab === 'reward' ? ['reward'] : [])]
+        .map(key => decorationMarkup(game, key, {
+          selected: category === 'decor' && decorTab === key,
+          muted: game.audio?.muted || readLocal('settings', {}).sound === false
+        })).join('');
     let breathNumbers;
     if (category === 'breath' && game.breath) {
       const settings = breathSettings(game);
@@ -364,13 +368,13 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       }
     }
     const markup = scene(game, { editor: true, selected, overlay, breathNumbers });
-    if (category !== 'decor' || decorTab !== 'counter') return markup;
+    if (decoration(game, 'counter').mode === 'none') return markup;
     const template = document.createElement('template');
     template.innerHTML = markup;
     const config = decoration(game, 'counter');
     const settings = game.breath && breathSettings(game);
     const total = game.breath ? editorBreathPlan({ ...game, breath: { ...settings, mode: effectiveBreathMode(game, settings.mode) } }).groups.length : 6;
-    paintCounter(template.content.querySelector('[data-decoration=counter]'), config.mode === 'none' ? { ...config, mode: 'number' } : config, Math.min(2, total), total);
+    paintCounter(template.content.querySelector('[data-decoration=counter]'), config, 0, total);
     return template.innerHTML;
   }
 
@@ -812,7 +816,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   root.addEventListener('pointerdown', event => {
     const node = event.target.closest('.decor-editing');
-    if (!node || event.button !== 0 || !game || protecting) return;
+    if (!node || event.button !== 0 || !game || protecting || drawingArea) return;
     const scope = node.dataset.decoration;
     const origin = decoration(game, scope);
     const rect = node.closest('.scene').getBoundingClientRect();
@@ -829,8 +833,12 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       node.removeEventListener('pointermove', move);
       node.removeEventListener('pointerup', finish);
       node.removeEventListener('pointercancel', finish);
-      if (position && next.type === 'pointerup') changeDecor(scope, position, 'Перемещение оформления');
-      else if (position) render();
+      if (next.type === 'pointerup') {
+        category = 'decor';
+        decorTab = scope;
+        if (position) changeDecor(scope, position, 'Перемещение оформления');
+        else render();
+      } else if (position) render();
     };
     event.preventDefault();
     node.setPointerCapture(event.pointerId);
@@ -842,6 +850,15 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   async function click(event) {
     const button = event.target.closest('button');
     if (!button || !game || protecting) return;
+    if (button.matches('.decor-editing')) {
+      if (!drawingArea) {
+        category = 'decor';
+        decorTab = button.dataset.decoration;
+        render();
+        root.querySelector(`.decor-editing[data-decoration="${decorTab}"]`)?.focus();
+      }
+      return;
+    }
     if (button.dataset.decorTab) { decorTab = button.dataset.decorTab; render(); return; }
     if (button.dataset.decorRemove) {
       changeDecor(button.closest('[data-decor-scope]').dataset.decorScope, { [button.dataset.decorRemove]: null }, 'Удаление оформления');

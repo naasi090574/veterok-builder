@@ -338,7 +338,10 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .decor-control[data-hover=true]:hover { scale: 1.05; }
 .decor-control[data-press=true]:active { scale: .94; }
 .decor-control:focus-visible { outline: 2px solid #146e62 !important; }
-.decor-item.decor-editing { pointer-events: auto; cursor: grab; outline: 2px dashed #208a7b !important; touch-action: none; }
+.decor-item.decor-editing { pointer-events: auto; cursor: grab; touch-action: none; }
+.decor-editing[data-hover=true]:hover, .decor-editing[data-press=true]:active { scale: none; }
+.decor-item.decor-selected { outline: 2px dashed #208a7b !important; }
+.canvas-stage:has(.motion-area-overlay.is-drawing) .decor-editing { pointer-events: none; }
 .decor-counter { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--hud-gap); }
 .decor-counter span:not(.decor-progress) img { width: 1.25em; }
 .decor-progress { display: block; width: 100%; height: .7em; background: #d7ebe5; border-radius: 1em; overflow: hidden; }
