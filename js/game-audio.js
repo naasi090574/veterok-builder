@@ -5,10 +5,10 @@ import { readLocal } from './storage.js';
 
 const musicToken = Symbol('music');
 
-export function gameAudio(game, stage, status, customControl) {
+export function gameAudio(game, stage, status, customControl, readAudio) {
   const config = audioSettings(game);
   const engine = createAudioEngine({
-    library: config.library, volumes: config.volumes,
+    library: config.library, volumes: config.volumes, readAudio,
     muted: config.muted || readLocal('settings', {}).sound === false,
     onError: () => { if (status) status.textContent = 'Не удалось воспроизвести звук.'; }
   });

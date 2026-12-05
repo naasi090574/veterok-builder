@@ -1,3 +1,6 @@
+import { mountCloudProfile } from './cloud-profile.js';
+import { cloudEnabled } from './cloud-client.js';
+import { resumeCloudSync } from './cloud-projects.js';
 import { mountMaterials } from './material-library.js';
 import { icon } from './icons.js';
 import { formats } from './model.js';
@@ -22,6 +25,7 @@ function nav(key) {
 }
 
 function route() {
+  if (cloudEnabled && new URLSearchParams(location.search).has('veterok-recovery')) return 'profile';
   const key = location.hash.slice(1).split('/')[0];
   return sections.some(item => item[0] === key) ? key : 'home';
 }
@@ -76,7 +80,7 @@ function profile() {
   <form class="card settings-card" data-local="profile">
     <label>Ваше имя<input name="name" maxlength="80" autocomplete="name" value="${escape(name)}" placeholder="Имя специалиста"></label>
     <button class="button primary">Сохранить</button><p class="form-status" role="status"></p>
-  </form>`;
+  </form><div data-cloud-profile></div>`;
 }
 
 async function render() {
@@ -100,6 +104,7 @@ async function render() {
   if (page === 'editor') dispose = mountEditor(main, location.hash.slice(1).split('/')[1], { createNew: createOnOpen });
   if (page === 'games') dispose = mountLibrary(main);
   if (page === 'materials') dispose = mountMaterials(main);
+  if (page === 'profile') dispose = mountCloudProfile(main.querySelector('[data-cloud-profile]'));
   createOnOpen = false;
   const studioLink = root.querySelector('[data-studio-return]');
   studioLink.addEventListener('click', async event => {
@@ -173,3 +178,9 @@ async function render() {
 
 window.addEventListener('hashchange', render);
 render();
+
+if (cloudEnabled) {
+  const resume = () => resumeCloudSync().catch(() => {});
+  window.addEventListener('online', resume);
+  resume();
+}

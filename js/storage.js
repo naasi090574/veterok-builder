@@ -305,3 +305,12 @@ export async function updateMaterials(update) {
   } catch (error) { throw failure ?? error; }
   return result;
 }
+
+// Per-account sync checkpoints are separate from the local game and its undo history.
+export function cloudCheckpoint(owner, project) {
+  return access('preferences', 'readonly', store => store.get(`cloud:${owner}:${project}`));
+}
+
+export function saveCloudCheckpoint(owner, project, checkpoint) {
+  return access('preferences', 'readwrite', store => store.put(checkpoint, `cloud:${owner}:${project}`));
+}

@@ -27,7 +27,7 @@ function exitFrames(effect, stage, node, replace) {
   return [first, { transform: base, opacity: replace ? opacity * 0.2 : 0 }];
 }
 
-export function startBreathGame(root, game, { back, preview, embedded, gameAudio }) {
+export function startBreathGame(root, game, { back, preview, embedded, gameAudio, readAudio }) {
   const settings = breathSettings(game);
   settings.mode = effectiveBreathMode(game, settings.mode);
   const planGame = { ...game, breath: settings };
@@ -55,7 +55,7 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
   const rewardStyle = decoration(game, 'reward');
   const playReward = rewardPlayer(stage, game);
   const sound = gameAudio?.(game, stage, root.querySelector('[data-audio-status]'),
-    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined);
+    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined, readAudio);
   const rewardLayers = game.elements.filter(item => item.type === 'reward').map(item => nodes.get(item.id)).filter(Boolean);
   const history = [];
   const processed = new Set();

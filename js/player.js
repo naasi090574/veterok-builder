@@ -11,27 +11,37 @@ const root = document.querySelector('#player');
 const params = new URLSearchParams(location.search);
 const preview = params.has('preview');
 const id = params.get('id');
+const publicId = params.get('play');
 const embedded = window.top !== window || params.has('embed');
 if (embedded) document.body.classList.add('player-embedded');
-const game = preview ? getPreview() : id ? await games.get(id) : demoGame();
+let remote, cloudFailure = false;
+if (publicId) {
+  try {
+    const { loadPublicGame } = await import('./cloud-player.js');
+    remote = await loadPublicGame(publicId);
+  } catch { cloudFailure = true; }
+}
+const game = publicId ? remote?.game : preview ? getPreview() : id ? await games.get(id) : demoGame();
 const back = preview
   ? `./index.html?resume=1#editor/${escape(encodeURIComponent(game?.id ?? 'new'))}`
   : './index.html#home';
 
 if (!game) {
-  root.innerHTML = '<div class="content"><h1>Игра недоступна</h1><a class="button secondary" href="./index.html#games">Мои игры</a></div>';
+  root.innerHTML = `<div class="content"><h1>Игра недоступна</h1>${publicId ?
+    (cloudFailure ? '<p>Проверьте ссылку и подключение к интернету.</p>' : '') :
+    '<a class="button secondary" href="./index.html#games">Мои игры</a>'}</div>`;
 } else {
   const [implementation, audio] = await Promise.all([
     game.breath ? import('./breath-player.js') : null,
     game.audio || game.decor?.sound ? import('./game-audio.js') : null,
     loadPlayerStart(game).catch(() => {})
   ]);
-  if (implementation) implementation.startBreathGame(root, game, { back, preview, embedded, gameAudio: audio?.gameAudio });
-  else start(audio?.gameAudio);
+  if (implementation) implementation.startBreathGame(root, game, { back, preview, embedded, gameAudio: audio?.gameAudio, readAudio: remote?.read });
+  else start(audio?.gameAudio, remote?.read);
   loadPlayerLater(game, root);
 }
 
-function start(gameAudio) {
+function start(gameAudio, readAudio) {
   const customized = key => !!game.decor?.[key];
   const breathStyle = decoration(game, 'breath');
   let count = 0;
@@ -59,7 +69,7 @@ function start(gameAudio) {
   const reward = rewardPlayer(stage, game);
   let completion;
   const sound = gameAudio?.(game, stage, root.querySelector('[data-audio-status]'),
-    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined);
+    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined, readAudio);
   watchPlayerVisibility(stage, visible => {
     motion.visibility(visible);
     sound?.visibility(visible);

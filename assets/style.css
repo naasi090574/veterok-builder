@@ -413,3 +413,7 @@ html:has(.player-embedded), body.player-embedded { background: transparent; over
 .player-embedded .player-controls p { margin: 0; }
 .player-embedded .player-controls button { min-height: 32px; }
 .editor-optimize-uploads { margin: 4px 0 12px; color: var(--muted); font-size: .85rem; }
+
+[data-cloud-profile] { margin-top: 20px; }
+.cloud-account { max-width: 100%; }
+[data-cloud-games] { display: grid; gap: 14px; }

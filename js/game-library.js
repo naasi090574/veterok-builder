@@ -1,3 +1,5 @@
+import { cloud } from './cloud-client.js';
+import { markCloudMetadata, scheduleCloudSync } from './cloud-projects.js';
 import { breathModes, breathSettings, makeBreathPlan } from './breath.js';
 import { effectiveBreathMode } from './decor.js';
 import { exportGame, importGame } from './game-archive.js';
@@ -36,7 +38,7 @@ function cover(game, details) {
   return `<div class="library-cover library-auto" aria-hidden="true">${scene(game)}</div>`;
 }
 
-function gameCard(game, details, checked, trash) {
+function gameCard(game, details, checked, trash, publication) {
   const mode = game.breath ? effectiveBreathMode(game, breathSettings(game).mode) : 'button';
   const breathCount = game.breath ? makeBreathPlan({ ...game, breath: { ...game.breath, mode } }, () => .5).groups.length :
     Math.max(1, ...game.elements.filter(item => ['dynamic', 'reward'].includes(item.type) || item.motion !== 'none' || item.exit !== 'none')
@@ -45,7 +47,7 @@ function gameCard(game, details, checked, trash) {
   return `<article class="card library-game" data-game-id="${escape(game.id)}">
     ${cover(game, details)}
     <div class="game-card-body">
-      <div class="library-meta"><span class="library-status">Черновик</span>${details.category ? `<span>${escape(details.category)}</span>` : ''}
+      <div class="library-meta"><span class="library-status">${publication ? 'Опубликована' : 'Черновик'}</span>${details.category ? `<span>${escape(details.category)}</span>` : ''}
         ${trash ? '' : `<label class="library-select"><input type="checkbox" data-library-select ${checked ? 'checked' : ''} aria-label="Выбрать игру ${escape(game.title)}"></label>`}</div>
       <h2>${escape(game.title)}</h2>
       ${details.description ? `<p class="library-description">${escape(details.description)}</p>` : ''}
@@ -59,6 +61,7 @@ function gameCard(game, details, checked, trash) {
       <div class="library-actions">${trash ? textButton('restore', 'Восстановить') + textButton('erase', 'Удалить навсегда') :
         `<a class="button primary" href="./game.html?id=${gameUrl}">${icon('play', 16)} Играть</a>
         <a class="button secondary" href="#editor/${gameUrl}">Редактировать</a>
+        ${publication ? `<a class="button secondary" href="./game.html?play=${encodeURIComponent(publication)}">Публичная игра</a>` : ''}
         <button type="button" class="icon-button library-favorite" data-library-action="favorite" aria-pressed="${!!details.favorite}" aria-label="В избранное">${icon('star', 20)}</button>
         <details class="library-more"><summary>Управление игрой</summary><div>
           ${textButton('rename', 'Переименовать')}${textButton('duplicate', 'Дублировать')}${textButton('cover', 'Изменить обложку')}
@@ -81,6 +84,7 @@ export function mountLibrary(root) {
   let state, items = [], closed = false, busy = false;
   let section = 'all', folder = '*', search = '', category = '', status = '', sort = 'updatedAt';
   let message = '';
+  let published = new Map();
   let dialog;
   const selected = new Set();
   root.innerHTML = `<div class="page-heading"><div><h1>Мои игры</h1><p>Локальная библиотека дыхательных упражнений</p></div>
@@ -111,7 +115,7 @@ export function mountLibrary(root) {
     const filtered = items.filter(game => {
       const details = detailsFor(state, game.id);
       return (section !== 'favorites' || details.favorite) && (folder === '*' || folder === (details.folder ?? '')) &&
-        (!category || category === details.category) && status !== 'published' &&
+        (!category || category === details.category) && (!status || (status === 'published') === published.has(game.id)) &&
         (!term || [game.title, details.description, details.comments, details.tags].some(value => value?.toLocaleLowerCase('ru').includes(term)));
     }).sort((a, b) => sort === 'title' ? russian.compare(a.title, b.title) :
       (sort === 'updatedAt' ?
@@ -119,7 +123,7 @@ export function mountLibrary(root) {
         (b.createdAt ?? '').localeCompare(a.createdAt ?? '')) || russian.compare(a.title, b.title));
     const list = query('[data-library-list]');
     list.className = state.layout === 'list' ? 'library-list' : 'library-cards';
-    list.innerHTML = filtered.length ? filtered.map(game => gameCard(game, detailsFor(state, game.id), selected.has(game.id), section === 'trash')).join('') :
+    list.innerHTML = filtered.length ? filtered.map(game => gameCard(game, detailsFor(state, game.id), selected.has(game.id), section === 'trash', published.get(game.id))).join('') :
       `<p class="card library-empty">${section === 'trash' ? 'В корзине нет игр по этому запросу.' : 'Нет игр по этому запросу.'}</p>`;
     query('[data-library-bulk]').innerHTML = section === 'trash' && items.length ? textButton('empty-trash', 'Очистить корзину') :
       selected.size ? `<span>Выбрано игр: ${selected.size}</span>${textButton('bulk-move', 'Переместить выбранные')}${textButton('clear-selection', 'Снять выделение')}` : '';
@@ -145,6 +149,13 @@ export function mountLibrary(root) {
 
   async function refresh(nextMessage = '') {
     [state, items] = await Promise.all([libraryState(), games.list({ trash: section === 'trash' })]);
+    if (cloud?.session) {
+      try {
+        const [projects, active] = await Promise.all([cloud.rows('games', 'select=local_id,public_id'), cloud.rows('publication_current', 'select=public_id')]);
+        const ids = new Set(active.map(row => row.public_id));
+        published = new Map(projects.filter(row => ids.has(row.public_id)).map(row => [row.local_id, row.public_id]));
+      } catch { /* The local library remains available offline. */ }
+    }
     if (folder && folder !== '*' && !Object.hasOwn(state.folders, folder)) folder = '*';
     if (closed) return;
     await prepareImages(items, items.map(game => detailsFor(state, game.id).coverAsset));
@@ -204,8 +215,10 @@ export function mountLibrary(root) {
       return ['category', 'age', 'tags'].includes(key) ? `<label>${label}<input name="${key}" value="${value}" maxlength="120"></label>` :
         `<label>${label}<textarea name="${key}" maxlength="3000">${value}</textarea></label>`;
     }).join('');
-    form('Методическая карточка', controls, data =>
-      updateLibrary(state => assignDetails(state, game.id, { ...Object.fromEntries([...data].map(([key, value]) => [key, value.trim()])), modifiedAt: new Date().toISOString() })));
+    form('Методическая карточка', controls, async data => {
+      await updateLibrary(state => assignDetails(state, game.id, { ...Object.fromEntries([...data].map(([key, value]) => [key, value.trim()])), modifiedAt: new Date().toISOString() }));
+      markCloudMetadata(game.id).catch(() => {});
+    });
   }
 
   function editCover(game, details) {
@@ -225,6 +238,7 @@ export function mountLibrary(root) {
       }
       if (cover === 'custom' && !coverAsset) throw new Error('Загрузите изображение для обложки.');
       await updateLibrary(state => assignDetails(state, game.id, { cover, coverAsset, modifiedAt: new Date().toISOString() }));
+      markCloudMetadata(game.id).catch(() => {});
     });
   }
 
@@ -288,6 +302,7 @@ export function mountLibrary(root) {
       case 'delete-folder': deleteFolder(); break;
       case 'rename': form('Переименовать игру', textField('title', 'Название игры', game.title), async data => {
         await renameGame(id, data.get('title').trim());
+        scheduleCloudSync(id);
       }); break;
       case 'metadata': editMetadata(game, details); break;
       case 'cover': editCover(game, details); break;
