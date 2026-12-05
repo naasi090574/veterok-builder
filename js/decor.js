@@ -32,7 +32,7 @@ export function typography(config, scale = false) {
   const align = ['left', 'center', 'right'].includes(config.align) ? config.align : 'center';
   return `font-family:${escape(family(config.font))};font-size:${scale ? `calc(${size / 22} * var(--text-scale, 22) * 1cqw)` : `${size}cqw`};color:${color(config.color)};font-weight:${config.bold ? 700 : 400};font-style:${config.italic ? 'italic' : 'normal'};letter-spacing:${number(config.spacing, -1, 3)}cqw;line-height:${number(config.line, 50, 300)}%;text-align:${align};-webkit-text-stroke:${number(config.outline, 0, 1)}cqw ${color(config.outlineColor)};paint-order:stroke fill;text-shadow:${config.shadow ? '0 .3cqw .6cqw #182d3066' : 'none'}`;
 }
-const image = asset => asset ? `<img src="${escape(imageUrl(asset))}" alt="" draggable="false">` : '';
+const image = asset => asset ? `<img data-game-asset="${escape(asset)}" ${imageUrl(asset) ? `src="${escape(imageUrl(asset))}"` : ''} alt="" draggable="false">` : '';
 export function soundFace(config, muted) {
   return image(muted ? config.imageOff || config.image : config.image) + escape(muted ? config.mutedText : config.text);
 }

@@ -113,7 +113,7 @@ function areaClip(frame, { pieceWidth, pieceHeight }) {
 export function animateMotion(stage, elements, nodes, common) {
   const active = elements.filter(item => item.type === 'dynamic' && item.kinetics && nodes.has(item.id) &&
     (item.kinetics.direction !== 'none' || ['sway', 'spin', 'jump', 'pulse'].some(key => item.kinetics[key])));
-  if (!active.length) return { reset() {}, pause() {}, freeze() {} };
+  if (!active.length) return { reset() {}, pause() {}, freeze() {}, visibility() {}, dispose() {} };
   const tracks = active.map(item => ({ item, node: nodes.get(item.id), state: createMotion(item, common) }));
   for (const { node } of tracks) node.classList.add('is-animated');
   function measure() {
@@ -135,31 +135,51 @@ export function animateMotion(stage, elements, nodes, common) {
   const observer = new ResizeObserver(measure);
   observer.observe(stage);
   for (const { node } of tracks) observer.observe(node);
-  let previous;
-  let paused = false;
+  let previous, request;
+  let paused = false, visible = true, disposed = false;
   const frozen = new Set();
+
+  function schedule() {
+    const running = !disposed && visible && !paused && frozen.size < tracks.length;
+    if (running && request === undefined) request = requestAnimationFrame(frame);
+    else if (!running && request !== undefined) {
+      cancelAnimationFrame(request);
+      request = previous = undefined;
+    }
+  }
+
   function frame(now) {
+    request = undefined;
     const dt = Math.min(0.05, (now - (previous ?? now)) / 1000);
     previous = now;
     for (const { item, node, state, geometry } of tracks) {
-      if (paused || frozen.has(item.id) || !geometry.width || !geometry.height) continue;
+      if (frozen.has(item.id) || !geometry.width || !geometry.height) continue;
       const value = advanceMotion(state, dt, geometry);
       node.style.setProperty('--move-x', `${value.x - item.x * geometry.width / 100}px`);
       node.style.setProperty('--move-y', `${value.y - item.y * geometry.height / 100}px`);
-      node.style.setProperty('--move-angle', `${value.angle - item.rotation}deg`);
-      node.style.setProperty('--move-scale', value.scale);
-      node.style.clipPath = value.clip ? areaClip(value, geometry) : '';
+      if (state.options.spin || state.options.sway) node.style.setProperty('--move-angle', `${value.angle - item.rotation}deg`);
+      if (state.options.pulse) node.style.setProperty('--move-scale', value.scale);
+      if (value.clip) node.style.clipPath = areaClip(value, geometry);
+      else if (node.style.clipPath) node.style.clipPath = '';
     }
-    requestAnimationFrame(frame);
+    schedule();
   }
-  requestAnimationFrame(frame);
+  const trackIds = new Set(tracks.map(track => track.item.id));
+  schedule();
   return {
     reset() {
       frozen.clear();
       for (const track of tracks) track.state = createMotion(track.item, common);
       previous = undefined;
+      schedule();
     },
-    pause(value) { paused = value; },
-    freeze(id, value) { if (value) frozen.add(id); else frozen.delete(id); }
+    pause(value) { paused = value; schedule(); },
+    visibility(value) { visible = value; schedule(); },
+    freeze(id, value) {
+      if (!trackIds.has(id)) return;
+      if (value) frozen.add(id); else frozen.delete(id);
+      schedule();
+    },
+    dispose() { disposed = true; observer.disconnect(); schedule(); }
   };
 }

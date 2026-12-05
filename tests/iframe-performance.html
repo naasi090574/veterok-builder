@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ветерок · стенд встроенных игровых полей</title>
+  <style>
+    body { margin: 0; font: 1rem system-ui; }
+    nav { padding: .5rem; }
+    iframe { display: block; width: min(94vw, 880px); height: min(75vh, 550px); border: 0; }
+    iframe[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <nav aria-label="Тестовые слайды"></nav>
+  <main></main>
+  <script type="module">
+    const ids = new URLSearchParams(location.search).getAll('id');
+    const main = document.querySelector('main');
+    const nav = document.querySelector('nav');
+    for (const [index, id] of ids.entries()) {
+      const frame = document.createElement('iframe');
+      frame.title = `Игра ${index + 1}`;
+      frame.src = `../game.html?embed=1&id=${encodeURIComponent(id)}`;
+      frame.allow = 'autoplay';
+      frame.hidden = index !== 0;
+      main.append(frame);
+      const button = document.createElement('button');
+      button.textContent = `Слайд ${index + 1}`;
+      button.onclick = () => {
+        for (const [position, element] of [...main.children].entries()) element.hidden = position !== index;
+      };
+      nav.append(button);
+    }
+  </script>
+</body>
+</html>

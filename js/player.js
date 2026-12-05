@@ -1,8 +1,7 @@
 import { decoration, decorationMarkup, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
-import { gameAudio } from './game-audio.js';
-import { startBreathGame } from './breath-player.js';
+import { watchPlayerVisibility } from './player-visibility.js';
+import { loadPlayerStart, loadPlayerLater } from './player-assets.js';
 import { animateMotion } from './motion.js';
-import { prepareImages } from './images.js';
 import { demoGame } from './model.js';
 import { games, getPreview, readLocal } from './storage.js';
 import { escape, scene } from './scene.js';
@@ -12,6 +11,8 @@ const root = document.querySelector('#player');
 const params = new URLSearchParams(location.search);
 const preview = params.has('preview');
 const id = params.get('id');
+const embedded = window.top !== window || params.has('embed');
+if (embedded) document.body.classList.add('player-embedded');
 const game = preview ? getPreview() : id ? await games.get(id) : demoGame();
 const back = preview
   ? `./index.html?resume=1#editor/${escape(encodeURIComponent(game?.id ?? 'new'))}`
@@ -20,12 +21,17 @@ const back = preview
 if (!game) {
   root.innerHTML = '<div class="content"><h1>Игра недоступна</h1><a class="button secondary" href="./index.html#games">Мои игры</a></div>';
 } else {
-  await prepareImages([game]).catch(() => {});
-  if (game.breath) startBreathGame(root, game, { back, preview, embedded: window.top !== window || params.has('embed') });
-  else start();
+  const [implementation, audio] = await Promise.all([
+    game.breath ? import('./breath-player.js') : null,
+    game.audio || game.decor?.sound ? import('./game-audio.js') : null,
+    loadPlayerStart(game).catch(() => {})
+  ]);
+  if (implementation) implementation.startBreathGame(root, game, { back, preview, embedded, gameAudio: audio?.gameAudio });
+  else start(audio?.gameAudio);
+  loadPlayerLater(game, root);
 }
 
-function start() {
+function start(gameAudio) {
   const customized = key => !!game.decor?.[key];
   const breathStyle = decoration(game, 'breath');
   let count = 0;
@@ -33,8 +39,8 @@ function start() {
   const reactive = game.elements.filter(element => ['dynamic', 'reward'].includes(element.type) || element.motion !== 'none' || element.exit !== 'none');
   const target = Math.max(1, ...reactive.map(element => element.breaths));
   document.title = `${game.title} · Ветерок`;
-  root.innerHTML = `<div class="player-head"><a class="button secondary" href="${back}" data-back>${icon('back', 18)} ${preview ? 'В редактор' : 'На главную'}</a><span>${preview ? 'Предпросмотр' : 'Игровой режим'}</span></div>
-    <h1>${escape(game.title)}</h1><div class="player-scene">${scene(game, { interactive: true })}</div>
+  root.innerHTML = `${embedded ? '' : `<div class="player-head"><a class="button secondary" href="${back}" data-back>${icon('back', 18)} ${preview ? 'В редактор' : 'На главную'}</a><span>${preview ? 'Предпросмотр' : 'Игровой режим'}</span></div>
+    <h1>${escape(game.title)}</h1>`}<div class="player-scene">${scene(game, { interactive: true })}</div>
     <div class="player-controls">
       <p>Зафиксируйте выдох кнопкой после упражнения.</p>
       <div class="row">${customized('breath') ? '' : `<button class="button primary" data-breath>${icon('wind', 19)} Отметить выдох</button>`}${customized('restart') ? '' : '<button class="button secondary" data-reset>Начать заново</button>'}</div>
@@ -52,8 +58,13 @@ function start() {
   const rewardStyle = decoration(game, 'reward');
   const reward = rewardPlayer(stage, game);
   let completion;
-  const sound = game.audio || customized('sound') ? gameAudio(game, stage, root.querySelector('[data-audio-status]'),
-    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined) : null;
+  const sound = gameAudio?.(game, stage, root.querySelector('[data-audio-status]'),
+    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined);
+  watchPlayerVisibility(stage, visible => {
+    motion.visibility(visible);
+    sound?.visibility(visible);
+    if (!visible) audio?.suspend().catch(() => {});
+  });
   const tokens = [];
   if (sound) stage.addEventListener('click', () => sound.activate());
 
@@ -69,6 +80,7 @@ function start() {
         piece.style.setProperty('--dy', y);
       }
       piece.classList.toggle('faded', (element.exit === 'fade' && ratio === 1) || (element.type === 'dynamic' && count === target && customized('reward') && !rewardEnabled(rewardStyle)));
+      if (element.type === 'dynamic') motion.freeze(element.id, piece.classList.contains('faded'));
       if (element.type === 'reward') piece.hidden = customized('reward') || ratio < 1;
     }
     progress.textContent = count === target ? 'Упражнение завершено' : `Выдохи: ${count} из ${target}`;
@@ -82,7 +94,7 @@ function start() {
     update();
     if (count === target) completion = setTimeout(() => {
       reward(true);
-      sound?.complete(customized('reward') && rewardEnabled(rewardStyle) ? 1000 * Number(rewardStyle.delay) : 0);
+      sound?.complete(customized('reward') && rewardEnabled(rewardStyle) ? 1000 * Number(rewardStyle.delay) : 0, tokens.at(-1));
     }, 450);
     if (sound) {
       sound.activate();
@@ -95,6 +107,7 @@ function start() {
       }, 450);
     } else if (game.elements.some(element => element.type === 'sound') && readLocal('settings', {}).sound !== false && window.AudioContext) {
       audio ??= new AudioContext();
+      if (audio.state === 'suspended') audio.resume().catch(() => {});
       const tone = audio.createOscillator();
       const volume = audio.createGain();
       const now = audio.currentTime;

@@ -1,5 +1,3 @@
-import { emptyHistory, recordHistory } from './project-history.js';
-
 const key = 'veterok:v1:';
 
 export function readLocal(name, fallback) {
@@ -185,7 +183,9 @@ export const games = {
   },
   async open(id) {
     if (unavailable(await libraryState(), id)) return { blocked: true };
-    const { stored, record } = await readBundle(id).catch(() => ({}));
+    const [{ stored, record }, { emptyHistory, recordHistory }] = await Promise.all([
+      readBundle(id).catch(() => ({})), import('./project-history.js')
+    ]);
     const game = latest([stored, pending(id), legacyGames().find(item => item.id === id)]);
     const inTransit = readLocal('pending-history:' + id, null);
     const compatible = record?.updatedAt === stored?.updatedAt;

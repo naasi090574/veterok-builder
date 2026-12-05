@@ -17,18 +17,27 @@ function sourceBytes(ref, library) {
   });
 }
 
+const builtinBytes = new Map();
+
 export function createAudioEngine({ library, volumes, muted = false, onError = () => {} }) {
   const bytes = new Map(), buffers = new Map(), jobs = new Set();
   let context, master, compressor;
   let closed = false;
 
+  const assetKey = ref => {
+    const id = ref.startsWith('custom:') && library.find(sound => sound.id === ref.slice(7))?.asset;
+    return id ? `asset:${id}` : ref;
+  };
+
   function preload(ref) {
-    if (!bytes.has(ref)) {
+    const key = assetKey(ref);
+    const cache = ref.startsWith('builtin:') ? builtinBytes : bytes;
+    if (!cache.has(key)) {
       const reading = sourceBytes(ref, library);
-      reading.catch(() => { if (bytes.get(ref) === reading) bytes.delete(ref); });
-      bytes.set(ref, reading);
+      reading.catch(() => { if (cache.get(key) === reading) cache.delete(key); });
+      cache.set(key, reading);
     }
-    return bytes.get(ref);
+    return cache.get(key);
   }
 
   function unlock() {
@@ -55,17 +64,18 @@ export function createAudioEngine({ library, volumes, muted = false, onError = (
   }
 
   function buffer(ref) {
-    if (!buffers.has(ref)) {
+    const key = assetKey(ref);
+    if (!buffers.has(key)) {
       if (buffers.size >= 12) buffers.delete(buffers.keys().next().value);
       const decoded = preload(ref).then(data => context.decodeAudioData(data.slice(0))).then(sample => {
-        if (sample.duration > 20 && buffers.get(ref) === decoded) buffers.delete(ref);
-        if (ref.startsWith('custom:')) bytes.delete(ref);
+        if (sample.duration > 20 && buffers.get(key) === decoded) buffers.delete(key);
+        if (ref.startsWith('custom:')) bytes.delete(key);
         return sample;
       });
-      decoded.catch(() => { if (buffers.get(ref) === decoded) buffers.delete(ref); });
-      buffers.set(ref, decoded);
+      decoded.catch(() => { if (buffers.get(key) === decoded) buffers.delete(key); });
+      buffers.set(key, decoded);
     }
-    return buffers.get(ref);
+    return buffers.get(key);
   }
 
   function remove(job) {
@@ -90,15 +100,16 @@ export function createAudioEngine({ library, volumes, muted = false, onError = (
 
   function play(ref, { token, bus = 'action', delay = 0, loop = false, fade = 0.018, music = false, priority = false } = {}) {
     if (!ref || muted || closed || (volumes[bus] ?? 100) <= 0 || !context) return false;
+    const key = assetKey(ref);
     const active = [...jobs].filter(job => !job.cancelled);
-    if (active.some(job => job.ref === ref)) return false;
-    for (const job of jobs) if (job.cancelled && job.ref === ref && job.source) remove(job);
+    if (active.some(job => job.key === key)) return false;
+    for (const job of jobs) if (job.cancelled && job.key === key && job.source) remove(job);
     const effects = active.filter(job => !job.music);
     if (!music && effects.length >= 3) {
       if (!priority) return false;
       stop(effects[0]);
     }
-    const job = { token, ref, music, cancelled: false };
+    const job = { token, key, music, cancelled: false };
     jobs.add(job);
     async function start() {
       try {
@@ -145,10 +156,16 @@ export function createAudioEngine({ library, volumes, muted = false, onError = (
       if (value) for (const job of jobs) if (!job.music) stop(job);
     },
     cancel(token, fade) { for (const job of jobs) if (job.token === token) stop(job, fade); },
+    stopEffects(except) {
+      for (const job of jobs) if (!job.music && (!except || job.token !== except)) stop(job);
+    },
     stopAll(fade) { for (const job of jobs) stop(job, fade); },
+    suspend() { context?.suspend().catch(() => {}); },
     close() {
       closed = true;
       for (const job of jobs) { clearTimeout(job.timer); remove(job); }
+      bytes.clear();
+      buffers.clear();
       context?.close().catch(() => {});
     }
   };

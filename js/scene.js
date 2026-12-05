@@ -10,7 +10,7 @@ export function escape(text) {
 }
 
 function artwork(element) {
-  if (element.asset) return `<img class="piece-image" src="${escape(imageUrl(element.asset))}" alt="${escape(element.text)}" draggable="false">`;
+  if (element.asset) return `<img class="piece-image" data-game-asset="${escape(element.asset)}" ${imageUrl(element.asset) ? `src="${escape(imageUrl(element.asset))}"` : ''} alt="${escape(element.text)}" draggable="false">`;
   switch (element.type) {
     case 'dynamic': return '<span class="kite"><i></i><b></b></span>';
     case 'static': return '<span class="cloud"></span>';
@@ -48,7 +48,7 @@ export function scene(game, { selected, editor = false, interactive = false, tar
   const scale = Math.max(25, Math.min(200, Number(backdrop?.scale) || 100)) / 100;
   const background = backdrop?.kind === 'image' ? `<img class="scene-background" alt="" draggable="false" src="${escape(imageUrl(backdrop.asset))}" style="object-fit:${fit};transform:scale(${scale})">` : '';
   const scenery = backdrop ? '' : '<i class="scenery sun"></i><i class="scenery hill hill-back"></i><i class="scenery hill hill-front"></i><i class="scenery wind-line"></i>';
-  return `<div class="scene scene-${backdrop ? 'custom' : escape(game.background)}" style="--ratio:${width}/${height};--scene-width:${width / height * 65}vh;--backdrop:${color}">
+  return `<div class="scene scene-${backdrop ? 'custom' : escape(game.background)}" style="--ratio:${width}/${height};--ratio-number:${width / height};--scene-width:${width / height * 65}vh;--backdrop:${color}">
     ${scenery}${background}${elements}${rotateHandles}${overlay}
   </div>`;
 }

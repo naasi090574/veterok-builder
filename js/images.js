@@ -67,23 +67,43 @@ export function projectImageIds(game) {
     ...game.elements.flatMap(element => [element.asset, element.breathExit?.asset])].filter(Boolean);
 }
 
-export async function prepareImages(games, extraIds = []) {
-  const fonts = new Set(games.flatMap(game => Object.keys(game.decor?.fonts ?? {})));
-  const ids = new Set([...fonts, ...extraIds.filter(Boolean), ...games.flatMap(projectImageIds)]);
-  await Promise.all([...ids].filter(id => !urls.has(id)).map(async id => {
-    register(id, await access('readonly', store => store.get(id)));
+const pendingImages = new Map();
+export async function prepareImageIds(ids, fonts = []) {
+  await Promise.all([...new Set(ids)].filter(id => id && !urls.has(id)).map(id => {
+    if (!pendingImages.has(id)) pendingImages.set(id, access('readonly', store => store.get(id))
+      .then(blob => register(id, blob)).finally(() => pendingImages.delete(id)));
+    return pendingImages.get(id);
   }));
-  await Promise.allSettled([...fonts].map(prepareFont));
+  await Promise.allSettled([...new Set(fonts)].map(prepareFont));
 }
 
-export async function saveImages(images) {
-  const records = images.map(image => ({ ...image, id: crypto.randomUUID() }));
+export async function prepareImages(games, extraIds = []) {
+  const fonts = [...new Set(games.flatMap(game => Object.keys(game.decor?.fonts ?? {})))];
+  await prepareImageIds([...fonts, ...extraIds, ...games.flatMap(projectImageIds)], fonts);
+}
+
+export async function imageVariant(id) {
+  return access('readonly', store => store.get(`variant:${id}`));
+}
+
+export async function saveImages(images, { intent = 'object', optimize = true } = {}) {
+  const optimizer = optimize && images.some(({ blob }) => /^image\//.test(blob.type)) ?
+    await import('./image-optimization.js') : null;
+  const records = [];
+  for (const image of images) {
+    const { blob, original } = image;
+    const eligible = /^image\//.test(blob.type);
+    const variant = eligible && optimizer ? await optimizer.optimizedImage(blob, intent).catch(() => blob) : blob;
+    records.push({ ...image, blob: variant, original: original ?? (variant !== blob ? blob : undefined),
+      id: crypto.randomUUID(), variant: eligible ? { optimized: optimize, intent } : null });
+  }
   const db = await openDatabase();
   await new Promise((resolve, reject) => {
     const transaction = db.transaction('images', 'readwrite');
     const store = transaction.objectStore('images');
-    for (const { id, blob, original } of records) {
+    for (const { id, blob, original, variant } of records) {
       store.put(blob, id);
+      if (variant) store.put(variant, `variant:${id}`);
       if (original) store.put(original, `original:${id}`);
     }
     transaction.oncomplete = resolve;
