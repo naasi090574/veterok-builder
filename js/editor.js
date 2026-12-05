@@ -1,5 +1,7 @@
+import { estimateWeight, paintWeight } from './game-weight.js';
+import { optimizedImage } from './image-optimization.js';
 import { chooseMaterials, collectMaterials } from './material-library.js';
-import { materialBlob, projectMaterials, registerProjectMaterials } from './material-store.js';
+import { materialBlob, materialOriginal, projectMaterials, registerProjectMaterials } from './material-store.js';
 import { detailsFor, duplicateGame } from './game-library-store.js';
 import { decoration, decorationMarkup, effectiveBreathMode, paintCounter } from './decor.js';
 import { decorPanel, textPanel } from './decor-panel.js';
@@ -16,7 +18,7 @@ import { areaOverlay, motionPanel, populationPanel } from './dynamics-panel.js';
 import { bindMotionArea } from './motion-area.js';
 import { normalizeRotation } from './rotation.js';
 import { createAutosave } from './autosave.js';
-import { prepareFont, prepareImages, readImage, saveImages, saveFont } from './images.js';
+import { imageBlob, imageVariant, prepareFont, prepareImages, readImage, saveImages, saveFont } from './images.js';
 import { collectionDialog } from './collection.js';
 import { bindManipulation } from './manipulation.js';
 import { imageOptions, layers, objectCategory, uploadControl } from './editor-images.js';
@@ -41,6 +43,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   let dialog;
   let materialDialog;
   let dynamicScale = 100;
+  let optimizeUploads = true;
+  let weightOpen = false;
   let importing = false;
   let category = 'background';
   let decorTab = 'breath';
@@ -132,7 +136,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       game.editorCollection = type;
       autosave.save(game);
     }
-    dialog = collectionDialog(type, addImages, {
+    dialog = collectionDialog(type, (images, kind) => addImages(images, kind, undefined, 'crop'), {
       load: () => games.collection(id, type),
       save: state => games.saveCollection(id, type, state),
       material: async (results, folder, applyToGame) => {
@@ -436,6 +440,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         <button class="button secondary" data-action="clear-field">Очистить игровое поле</button>
         <button class="button secondary" data-action="reset-settings">Сбросить настройки</button>
       </div>
+      <label class="checkbox editor-optimize-uploads"><input type="checkbox" data-optimize-uploads ${optimizeUploads ? 'checked' : ''}> Оптимизировать загружаемые изображения</label>
       <div id="editor-history" data-history-panel>${historyOpen ? historyPanel(timeline, backups) : ''}</div>
       <div class="editor-grid ${left ? '' : 'left-closed'} ${right ? '' : 'right-closed'}">
         ${left ? library() : ''}
@@ -448,6 +453,11 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p><p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
           ${category === 'decor' ? decorPanel(game, decorTab) : ''}
           ${category === 'sound' ? audioPanel(game, selected, catalog, audioOpen, audioIndex) : ''}
+          <details class="dynamics-section" data-weight-panel ${weightOpen ? 'open' : ''}>
+            <summary>Вес игровых материалов<span data-weight-total></span></summary>
+            <div class="dynamics-content"><div data-weight-details aria-live="polite"></div>
+            <button type="button" class="button secondary" data-action="optimize-game">Оптимизировать материалы игры</button></div>
+          </details>
           ${populationPanel(game, population, populationOpen, dynamicScale)}
           ${motionPanel(motionForm, motionOpen, drawingArea, game.elements.some(item => selected.has(item.id) && isDynamic(item)))}
         </section>
@@ -469,6 +479,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         label.after(picker);
       }
     }
+    const weightPanel = root.querySelector('[data-weight-panel]');
+    estimateWeight(game).then(files => {
+      if (weightPanel.isConnected) paintWeight(weightPanel, files);
+    }).catch(() => {});
     if (property) root.querySelector(`[data-property="${property}"]`)?.focus();
   }
 
@@ -527,7 +541,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         if (!current || !items.length) return;
         const [item] = items;
         if (kind === 'image' || kind === 'font') await prepareImages([], items.map(entry => entry.asset));
-        const blob = await materialBlob(item);
+        const blob = await (decorUpload && kind === 'image' ? materialOriginal(item) : materialBlob(item));
         if (!blob) throw new Error('Файл материала недоступен.');
         if (decorUpload && kind === 'image' && blob.type !== 'image/png') throw new Error('Для оформления выберите изображение PNG.');
         if (!current) return;
@@ -580,6 +594,36 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     modal.showModal();
   }
 
+  async function optimizeGame() {
+    await protect('Перед оптимизацией изображений', 'Оптимизировать изображения этой игры? Исходники сохранятся. Перед изменениями будет создана резервная копия.', async () => {
+      const replacements = new Map();
+      for (const item of projectMaterials(game).filter(item => item.kind === 'image')) {
+        const { asset } = item;
+        if (await imageVariant(asset)) continue;
+        const blob = await imageBlob(asset);
+        if (!blob) continue;
+        const intent = item.category === 'background' ? 'background' : ['buttons', 'reward'].includes(item.category) ? 'overlay' : 'object';
+        const variant = await optimizedImage(blob, intent).catch(() => blob);
+        if (variant === blob) continue;
+        const original = await imageBlob(`original:${asset}`) ?? blob;
+        const [record] = await saveImages([{ blob: variant, original, name: item.name }], { intent, optimize: false });
+        replacements.set(asset, record.asset);
+      }
+      if (!replacements.size) { status = 'Подходящих изображений для оптимизации нет.'; return; }
+      await prepareImages([], [...replacements.values()]);
+      apply(draft => {
+        const set = (item, key) => {
+          if (replacements.has(item?.[key])) item[key] = replacements.get(item[key]);
+        };
+        set(draft.backdrop, 'asset');
+        set(draft.breath?.effect, 'asset');
+        for (const item of draft.elements) { set(item, 'asset'); set(item.breathExit, 'asset'); }
+        for (const slot of Object.values(draft.decor ?? {})) { set(slot, 'image'); set(slot, 'imageOff'); }
+      }, true, null, 'Оптимизация материалов игры');
+      status = `Оптимизировано изображений: ${replacements.size}. Оригиналы сохранены.`;
+    });
+  }
+
   function scaleDynamic(action) {
     const items = game.elements.filter(item => isDynamic(item) && !item.locked &&
       (action === 'scale-all' || selected.has(item.id)));
@@ -602,7 +646,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     const ids = new Set(selected);
     try {
       const { blob, original, name } = await readImage(file, { pixels: false });
-      const [{ asset }] = await saveImages([{ blob, original, name }]);
+      const [{ asset }] = await saveImages([{ blob, original, name }], { intent: 'overlay', optimize: optimizeUploads });
       if (!current) return;
       setBreathImage(asset, scope, ids);
     } catch (error) {
@@ -733,7 +777,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       } else {
         const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
         if (signature.join(',') !== '137,80,78,71,13,10,26,10') throw new Error('Выберите изображение PNG.');
-        const [{ asset }] = await saveImages([await readImage(file, { pixels: false })]);
+        const [{ asset }] = await saveImages([await readImage(file, { pixels: false })], { intent: 'overlay', optimize: optimizeUploads });
         if (current && game.id === project) changeDecor(scope, { [key]: asset }, 'Загрузка оформления');
       }
     } catch (error) {
@@ -876,6 +920,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         case 'breath-use-common':
           changeBreath(draft => { for (const item of selectedBreath(draft)) delete item.breathExit; }, 'Общий эффект исчезновения');
           break;
+        case 'optimize-game': await optimizeGame(); break;
         case 'choose-materials': pickMaterials(button); break;
         case 'save-materials': saveProjectMaterials(); break;
         case 'scale-all':
@@ -1028,8 +1073,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     }, refresh, field, label);
   }
 
-  async function addImages(images, type, replaceId) {
-    return addExistingImages(await saveImages(images), type, replaceId);
+  async function addImages(images, type, replaceId, intent = type === 'background' ? 'background' : 'object') {
+    return addExistingImages(await saveImages(images, { intent, optimize: optimizeUploads }), type, replaceId);
   }
 
   async function addExistingImages(assets, type, replaceId) {
@@ -1080,7 +1125,9 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function change(event) {
     const field = event.target;
-    if (field.dataset.decorUpload) {
+    if (field.hasAttribute('data-optimize-uploads')) {
+      optimizeUploads = field.checked;
+    } else if (field.dataset.decorUpload) {
       importDecor(field.files[0], field.closest('[data-decor-scope]').dataset.decorScope, field.dataset.decorUpload);
       field.value = '';
     } else if (field.dataset.decorField) {
@@ -1208,6 +1255,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   function toggle(event) {
     const panel = event.target;
     if (!root.contains(panel)) return;
+    if (panel.hasAttribute('data-weight-panel') && root.contains(panel)) weightOpen = panel.open;
     if (panel.hasAttribute('data-decor-text')) textStyleOpen = panel.open;
     if (panel.dataset.audioSection) {
       if (panel.open) audioOpen.add(panel.dataset.audioSection);

@@ -169,7 +169,9 @@ export async function importGame(file) {
         const ext = imageExt[file.type] ?? 'png';
         const image = await readImage(new File([file], `image.${ext}`), { pixels: false });
         if (original instanceof File && original.size) {
-          await readImage(new File([original], 'original.svg'), { pixels: false });
+          const originalExt = imageExt[original.type] || (/\.svg$/i.test(original.name) ? 'svg' : null);
+          if (!originalExt) throw new Error('В архиве повреждён оригинал изображения.');
+          await readImage(new File([original], `original.${originalExt}`), { pixels: false });
           image.original = original;
         }
         incoming.push({ id, kind, value: image });
@@ -183,7 +185,7 @@ export async function importGame(file) {
     }
   }
   for (const { id, kind, value } of incoming) {
-    if (kind === 'images') ids.set(id, (await saveImages([value]))[0].asset);
+    if (kind === 'images') ids.set(id, (await saveImages([value], { optimize: false }))[0].asset);
     if (kind === 'fonts') ids.set(id, await saveFont(value));
     if (kind === 'audio') {
       await saveAudio([value]);

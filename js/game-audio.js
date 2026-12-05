@@ -12,9 +12,7 @@ export function gameAudio(game, stage, status, customControl) {
     muted: config.muted || readLocal('settings', {}).sound === false,
     onError: () => { if (status) status.textContent = 'Не удалось воспроизвести звук.'; }
   });
-  const cues = [...Object.values(config.events), ...Object.values(config.breaths), ...game.elements.map(item => item.audioCue)];
-  for (const ref of new Set(cues.map(cue => cue?.ref).filter(ref => ref?.startsWith('builtin:')))) engine.preload(ref).catch(() => {});
-  let activated = false, completed = false, unlocking, resumeMusic = false;
+  let activated = false, completed = false, unlocking, resumeMusic = false, visible = true, warmed = false;
   let button, finishToken, restartToken;
 
   function report() {
@@ -26,9 +24,9 @@ export function gameAudio(game, stage, status, customControl) {
   }
 
   function invoke(cue, bus, token) {
-    if (!cue?.ref) return;
+    if (!visible || !cue?.ref) return;
     const options = { token, bus: cue.voice ? 'voice' : bus, delay: cue.timing === 'delay' ? cue.delay : 0, priority: bus === 'finish' };
-    if (unlocking) unlocking.then(ready => { if (ready && !token?.cancelled) engine.play(cue.ref, options); });
+    if (unlocking) unlocking.then(ready => { if (ready && visible && !token?.cancelled) engine.play(cue.ref, options); });
     else if (!token?.cancelled) engine.play(cue.ref, options);
   }
 
@@ -39,12 +37,13 @@ export function gameAudio(game, stage, status, customControl) {
   }
 
   function music() {
-    if (!activated || !config.music.enabled || (completed && !config.music.continue)) return;
+    if (!visible || !activated || !config.music.enabled || (completed && !config.music.continue)) return;
     const cue = config.events.music;
     engine.play(cue?.ref, { token: musicToken, bus: 'music', loop: config.music.loop, fade: config.music.fade, music: true });
   }
 
   function activate() {
+    if (!visible) return;
     if (activated && engine.running) {
       if (resumeMusic) { resumeMusic = false; music(); }
       return;
@@ -52,7 +51,7 @@ export function gameAudio(game, stage, status, customControl) {
     if (!unlocking) {
       unlocking = engine.unlock().then(ready => {
         unlocking = null;
-        if (!ready) return false;
+        if (!ready || !visible) return false;
         if (!activated) {
           activated = true;
           invoke(config.events.start, 'action');
@@ -102,6 +101,22 @@ export function gameAudio(game, stage, status, customControl) {
 
   return {
     activate,
+    visibility(value) {
+      visible = value;
+      if (!visible) {
+        engine.stopAll(0);
+        engine.suspend();
+        resumeMusic = activated;
+      } else {
+        if (!warmed && !engine.muted) {
+          warmed = true;
+          for (const cue of [config.events.start, config.events.group ?? config.events.breath]) {
+            if (cue?.ref && (cue.ref.startsWith('custom:') || cue.ref.startsWith('builtin:'))) engine.preload(cue.ref).catch(() => {});
+          }
+        }
+        if (activated) activate();
+      }
+    },
     event(name, token) {
       const cue = config.events[name];
       const bus = name === 'finish' ? 'finish' : 'action';
@@ -122,9 +137,10 @@ export function gameAudio(game, stage, status, customControl) {
       token.end.length = 0;
     },
     cancel,
-    complete(delay = 0) {
+    complete(delay = 0, lastAction) {
       if (completed) return;
       completed = true;
+      engine.stopEffects(lastAction);
       if (!config.music.continue) engine.cancel(musicToken, config.music.fade);
       finishToken = { cancelled: false };
       const cue = config.events.finish;

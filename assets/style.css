@@ -403,3 +403,13 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .material-source-picker { margin: 4px 0 8px; }
 .material-project-choices { max-height: 45dvh; overflow: auto; }
 .material-upload-hint { display: block; color: var(--muted); font-size: .78rem; }
+
+html:has(.player-embedded), body.player-embedded { background: transparent; overflow: hidden; min-height: 0; }
+.player-embedded #player { height: 100dvh; max-width: none; padding: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.player-embedded .player-scene { container-type: size; display: grid; place-items: center; min-height: 0; }
+.player-embedded .player-scene .scene { width: min(100%, calc(100cqh * var(--ratio-number))); max-width: none; margin: 0; border-radius: 0; }
+.player-embedded .player-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .3rem; }
+.player-embedded .player-controls p:empty, .player-embedded [data-breath-warning] { display: none; }
+.player-embedded .player-controls p { margin: 0; }
+.player-embedded .player-controls button { min-height: 32px; }
+.editor-optimize-uploads { margin: 4px 0 12px; color: var(--muted); font-size: .85rem; }

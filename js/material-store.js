@@ -54,14 +54,15 @@ export async function validateMaterial(file) {
   return { kind: 'image', image, name };
 }
 
-export async function storeMaterial(valid, byHash) {
+export async function storeMaterial(valid, byHash, { optimize = true, intent = 'object' } = {}) {
   const { kind } = valid;
   const blob = valid.image?.original ?? valid.image?.blob ?? valid.audio?.blob ?? valid.file;
-  const hash = `${kind}:${await digestBytes(await blob.arrayBuffer())}`;
+  const variant = kind === 'image' && (!optimize ? 'original' : intent === 'background' ? 'background' : '');
+  const hash = `${variant ? `${kind}-${variant}` : kind}:${await digestBytes(await blob.arrayBuffer())}`;
   if (byHash.has(hash)) return { ...byHash.get(hash), name: valid.name };
   let asset;
   if (kind === 'font') asset = await saveFont(valid.file);
-  if (kind === 'image') [{ asset }] = await saveImages([valid.image]);
+  if (kind === 'image') [{ asset }] = await saveImages([valid.image], { optimize, intent });
   if (kind === 'audio') {
     await saveAudio([valid.audio]);
     asset = valid.audio.asset;

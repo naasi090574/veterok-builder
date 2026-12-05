@@ -34,7 +34,7 @@ function download({ name, blob }) {
 export async function collectMaterials(results, category, newFolder) {
   const hashes = await materialHashes();
   const entries = [];
-  for (const { name, blob } of results) entries.push(await storeMaterial({ kind: 'image', image: { name, blob }, name }, hashes));
+  for (const { name, blob } of results) entries.push(await storeMaterial({ kind: 'image', image: { name, blob }, name }, hashes, { intent: 'crop' }));
   const ids = await addMaterials(entries, { category, newFolder });
   return ids.map((id, index) => ({ ...entries[index], id }));
 }
@@ -166,14 +166,15 @@ function mountCatalog(root, { accept, multiple = true, choose } = {}) {
 
   function upload(dropped) {
     const dialog = form('Загрузить материалы', (dropped ? `<p>Выбрано файлов: ${dropped.length}</p>` :
-      `<label>Файлы<input type="file" name="files" multiple required accept="${materialAccept}"></label>`) + itemFields({}, false), async data => {
+      `<label>Файлы<input type="file" name="files" multiple required accept="${materialAccept}"></label>`) + itemFields({}, false) +
+      '<label class="checkbox"><input type="checkbox" name="optimize" checked> Оптимизировать игровые изображения</label>', async data => {
       const files = dropped ?? data.getAll('files');
       const hashes = await materialHashes();
       const entries = [];
       const failures = [];
       for (const file of files) {
         try {
-          const entry = await storeMaterial(await validateMaterial(file), hashes);
+          const entry = await storeMaterial(await validateMaterial(file), hashes, { optimize: data.has('optimize'), intent: data.get('category') === 'background' ? 'background' : 'object' });
           const title = data.get('name').trim();
           if (title) entry.name = files.length === 1 ? title : `${title} · ${entry.name}`.slice(0, 120);
           entries.push(entry);

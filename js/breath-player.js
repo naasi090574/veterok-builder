@@ -1,7 +1,7 @@
+import { watchPlayerVisibility } from './player-visibility.js';
 import { decoration, decorationMarkup, effectiveBreathMode, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
-import { gameAudio } from './game-audio.js';
 import { breathSettings, exitFor, makeBreathPlan } from './breath.js';
-import { imageUrl } from './images.js';
+import { prepareImageIds, imageUrl } from './images.js';
 import { animateMotion } from './motion.js';
 import { escape, scene } from './scene.js';
 
@@ -27,7 +27,7 @@ function exitFrames(effect, stage, node, replace) {
   return [first, { transform: base, opacity: replace ? opacity * 0.2 : 0 }];
 }
 
-export function startBreathGame(root, game, { back, preview, embedded }) {
+export function startBreathGame(root, game, { back, preview, embedded, gameAudio }) {
   const settings = breathSettings(game);
   settings.mode = effectiveBreathMode(game, settings.mode);
   const planGame = { ...game, breath: settings };
@@ -54,8 +54,8 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   }
   const rewardStyle = decoration(game, 'reward');
   const playReward = rewardPlayer(stage, game);
-  const sound = game.audio || customized('sound') ? gameAudio(game, stage, root.querySelector('[data-audio-status]'),
-    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined) : null;
+  const sound = gameAudio?.(game, stage, root.querySelector('[data-audio-status]'),
+    customized('sound') ? { node: stage.querySelector('[data-decoration=sound]'), render: muted => soundFace(decoration(game, 'sound'), muted) } : undefined);
   const rewardLayers = game.elements.filter(item => item.type === 'reward').map(item => nodes.get(item.id)).filter(Boolean);
   const history = [];
   const processed = new Set();
@@ -63,7 +63,11 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   const replacements = new Map();
   const clips = new Map();
   let lastAction = -Infinity;
-  let paused = false;
+  let paused = false, loadingReplacement = false, gameRun = 0;
+  watchPlayerVisibility(stage, visible => {
+    motion.visibility(visible);
+    sound?.visibility(visible);
+  });
 
   if (settings.mode === 'button') stage.insertAdjacentHTML('beforeend', customized('breath') ? decorationMarkup(game, 'breath') : '<button type="button" class="button primary breath-trigger" data-breath-trigger>Подуть</button>');
   if (fieldMode) {
@@ -80,11 +84,16 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   const progress = root.querySelector('[data-progress]');
   const warning = root.querySelector('[data-breath-warning]');
 
+  let paintedProgress;
   function update() {
     const complete = plan.groups.length > 0 && history.length === plan.groups.length && history.every(action => !action.pending);
-    if (complete) sound?.complete(customized('reward') && rewardEnabled(rewardStyle) ? 1000 * Number(rewardStyle.delay) : 0);
+    if (complete) sound?.complete(customized('reward') && rewardEnabled(rewardStyle) ? 1000 * Number(rewardStyle.delay) : 0, history.at(-1)?.token);
     playReward(complete);
-    paintCounter(stage.querySelector('[data-decoration=counter]'), decoration(game, 'counter'), history.length, plan.groups.length);
+    const currentProgress = `${history.length}/${plan.groups.length}`;
+    if (currentProgress !== paintedProgress) {
+      paintCounter(stage.querySelector('[data-decoration=counter]'), decoration(game, 'counter'), history.length, plan.groups.length);
+      paintedProgress = currentProgress;
+    }
     const remaining = plan.numbers.size - processed.size;
     progress.textContent = complete ? `Упражнение завершено. ${history.length} из ${plan.groups.length}.`
       : `${objectMode ? 'Действия' : 'Выдохи'}: ${history.length} из ${plan.groups.length} · объектов: ${remaining}`;
@@ -104,8 +113,10 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
 
   function finished(action) {
     action.pending -= 1;
-    if (action.pending === 0 && action.token) sound?.end(action.token);
-    update();
+    if (action.pending === 0) {
+      if (action.token) sound?.end(action.token);
+      update();
+    }
   }
 
   function finish(item, animation, asset, timing, action) {
@@ -139,11 +150,16 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     finished(action);
   }
 
-  function process(item, action) {
+  function prepareExit(item) {
     const node = nodes.get(item.id);
     const preferred = exitFor(item, settings);
     const asset = preferred.kind === 'replace' && imageUrl(preferred.asset);
     const effect = preferred.kind === 'replace' && !asset ? { ...preferred, kind: 'fade' } : preferred;
+    const frames = effect.kind === 'instant' ? null : exitFrames(effect, stage, node, asset);
+    return { item, node, asset, effect, frames };
+  }
+
+  function process({ item, node, asset, effect, frames }, action) {
     motion.freeze(item.id, true);
     if (objectMode) {
       node.setAttribute('aria-disabled', 'true');
@@ -156,7 +172,7 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     const smooth = Math.min(1, Math.max(0, effect.smoothness / 100));
     const duration = Math.max(40, effect.duration * 1000 / Math.max(0.25, effect.speed));
     const timing = { duration, easing: `cubic-bezier(${smooth * 0.45},0,${1 - smooth * 0.45},1)`, fill: 'both' };
-    const animation = node.animate(exitFrames(effect, stage, node, asset),
+    const animation = node.animate(frames,
       { ...timing, duration: asset ? duration * 0.55 : duration });
     running.set(item.id, animation);
     // Remove the movement-area crop only after capturing the current transform.
@@ -188,13 +204,27 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     motion.freeze(item.id, false);
   }
 
-  function advance(id, byButton = false) {
+  function advance(id, byButton = false, prepared = false) {
     sound?.activate();
     const now = performance.now();
     if (now - lastAction < settings.interval || history.length >= plan.groups.length) return;
     if (!objectMode && settings.block && running.size) return;
     const group = objectMode ? plan.groups.find(([item]) => item.id === id && !processed.has(id)) : plan.groups[history.length];
-    if (!group?.length) return;
+    if (!group?.length || loadingReplacement) return;
+    if (!prepared) {
+      const missing = group.map(item => exitFor(item, settings))
+        .filter(effect => effect.kind === 'replace' && effect.asset && !imageUrl(effect.asset)).map(effect => effect.asset);
+      if (missing.length) {
+        loadingReplacement = true;
+        const plannedHistory = history.length, run = gameRun;
+        prepareImageIds(missing).catch(() => {}).then(() => {
+          if (run !== gameRun) return;
+          loadingReplacement = false;
+          if (history.length === plannedHistory) advance(id, byButton, true);
+        });
+        return;
+      }
+    }
     lastAction = now;
     const replacement = group.some(item => {
       const effect = exitFor(item, settings);
@@ -204,7 +234,8 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
     history.push(action);
     if (byButton) sound?.event('button', action.token);
     for (const item of group) processed.add(item.id);
-    for (const item of group) process(item, action);
+    const exits = group.map(prepareExit);
+    for (const exit of exits) process(exit, action);
     update();
   }
 
@@ -219,6 +250,8 @@ export function startBreathGame(root, game, { back, preview, embedded }) {
   }
 
   function reset() {
+    gameRun++;
+    loadingReplacement = false;
     sound?.activate();
     for (const action of history.splice(0)) {
       sound?.cancel(action.token);
