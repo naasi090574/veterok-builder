@@ -417,3 +417,6 @@ html:has(.player-embedded), body.player-embedded { background: transparent; over
 [data-cloud-profile] { margin-top: 20px; }
 .cloud-account { max-width: 100%; }
 [data-cloud-games] { display: grid; gap: 14px; }
+
+.library-publication-actions { flex-basis: 100%; }
+[data-card-cloud] { color: var(--muted); font-size: .75rem; }
