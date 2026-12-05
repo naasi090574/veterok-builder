@@ -1,3 +1,5 @@
+import { chooseMaterials, collectMaterials } from './material-library.js';
+import { materialBlob, projectMaterials, registerProjectMaterials } from './material-store.js';
 import { detailsFor, duplicateGame } from './game-library-store.js';
 import { decoration, decorationMarkup, effectiveBreathMode, paintCounter } from './decor.js';
 import { decorPanel, textPanel } from './decor-panel.js';
@@ -14,7 +16,7 @@ import { areaOverlay, motionPanel, populationPanel } from './dynamics-panel.js';
 import { bindMotionArea } from './motion-area.js';
 import { normalizeRotation } from './rotation.js';
 import { createAutosave } from './autosave.js';
-import { prepareImages, readImage, saveImages, saveFont } from './images.js';
+import { prepareFont, prepareImages, readImage, saveImages, saveFont } from './images.js';
 import { collectionDialog } from './collection.js';
 import { bindManipulation } from './manipulation.js';
 import { imageOptions, layers, objectCategory, uploadControl } from './editor-images.js';
@@ -24,7 +26,7 @@ import { escape, scene } from './scene.js';
 import { games, libraryState, getPreview, readLocal, storePreview } from './storage.js';
 
 function control(label, key, value, min, max) {
-  return `<label>${label}<input type="number" data-property="${key}" min="${min}" max="${max}" value="${Number(value)}"></label>`;
+  return `<label>${label}<input type="number" data-property="${key}" min="${min}" max="${max}" ${key === 'size' ? 'step="any"' : ''} value="${Number(value)}"></label>`;
 }
 
 function select(label, key, value, options, attribute = 'data-property') {
@@ -37,6 +39,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   let selected = new Set();
   let multi = false;
   let dialog;
+  let materialDialog;
+  let dynamicScale = 100;
   let importing = false;
   let category = 'background';
   let decorTab = 'breath';
@@ -131,6 +135,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     dialog = collectionDialog(type, addImages, {
       load: () => games.collection(id, type),
       save: state => games.saveCollection(id, type, state),
+      material: async (results, folder, applyToGame) => {
+        const entries = await collectMaterials(results, type, folder);
+        if (applyToGame) await addExistingImages(entries, type);
+      },
       close: () => {
         if (!current || game.id !== id) return;
         delete game.editorCollection;
@@ -424,6 +432,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       </div>
       <div class="row editor-project-actions">
         <button class="button secondary" data-action="new">Новая игра</button>
+        <button class="button secondary" data-action="save-materials">Сохранить материалы игры</button>
         <button class="button secondary" data-action="clear-field">Очистить игровое поле</button>
         <button class="button secondary" data-action="reset-settings">Сбросить настройки</button>
       </div>
@@ -439,11 +448,27 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p><p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
           ${category === 'decor' ? decorPanel(game, decorTab) : ''}
           ${category === 'sound' ? audioPanel(game, selected, catalog, audioOpen, audioIndex) : ''}
-          ${populationPanel(game, population, populationOpen)}
+          ${populationPanel(game, population, populationOpen, dynamicScale)}
           ${motionPanel(motionForm, motionOpen, drawingArea, game.elements.some(item => selected.has(item.id) && isDynamic(item)))}
         </section>
         ${right ? inspector(element) : ''}
       </div>`;
+    for (const field of root.querySelectorAll('input[type=file][data-upload], input[data-breath-upload], input[data-decor-upload], input[data-audio-upload]')) {
+      const picker = document.createElement('button');
+      picker.type = 'button';
+      picker.className = 'button secondary material-source-picker';
+      picker.textContent = 'Выбрать из моих материалов';
+      picker.dataset.action = 'choose-materials';
+      const label = field.closest('label');
+      if (label) {
+        field.setAttribute('aria-label', `Загрузить с компьютера · ${label.firstChild.textContent.trim()}`);
+        const hint = document.createElement('span');
+        hint.className = 'material-upload-hint';
+        hint.textContent = 'Загрузить с компьютера';
+        field.before(hint);
+        label.after(picker);
+      }
+    }
     if (property) root.querySelector(`[data-property="${property}"]`)?.focus();
   }
 
@@ -458,6 +483,119 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     return draft.elements.filter(element => isDynamic(element) && selected.has(element.id));
   }
 
+  function setBreathImage(asset, scope, ids = selected) {
+    changeBreath((draft, settings) => {
+      if (scope === 'common') Object.assign(settings.effect, { kind: 'replace', asset });
+      else for (const item of draft.elements.filter(element => isDynamic(element) && ids.has(element.id))) {
+        item.breathExit = { ...item.breathExit, kind: 'replace', asset };
+      }
+    }, 'Изображение для эффекта');
+  }
+
+  function setProjectFont(font, name, scope, ids = selected) {
+    apply(draft => {
+      draft.decor ??= {};
+      draft.decor.fonts = { ...draft.decor.fonts, [font]: name };
+      if (scope !== 'text') draft.decor[scope] = { ...draft.decor[scope], font };
+      else for (const item of draft.elements) {
+        if (ids.has(item.id) && !item.locked && item.type === 'text') item.textStyle = { ...item.textStyle, font };
+      }
+    }, true, null, 'Добавление шрифта');
+  }
+
+  function setProjectSounds(metadata, replacing) {
+    stopAudioPreview();
+    changeAudio((draft, config) => {
+      if (replacing) {
+        const previous = config.library.find(sound => sound.id === replacing);
+        if (previous) config.library = config.library.map(sound => sound.id === replacing ?
+          { ...metadata[0], id: replacing, name: previous.name } : sound);
+      } else config.library.push(...metadata.map(sound => ({ ...sound, id: crypto.randomUUID() })));
+    }, replacing ? 'Замена аудиофайла' : 'Добавление звуков');
+  }
+
+  function pickMaterials(button) {
+    const field = button.previousElementSibling?.querySelector('input[type=file]');
+    if (!field) return;
+    const { upload, breathUpload, decorUpload, audioUpload, id } = field.dataset;
+    const scope = field.closest('[data-decor-scope]')?.dataset.decorScope;
+    const kind = audioUpload ? 'audio' : decorUpload === 'font' ? 'font' : 'image';
+    materialDialog = chooseMaterials({
+      multiple: field.multiple,
+      accept: item => item.kind === kind,
+      choose: async items => {
+        if (!current || !items.length) return;
+        const [item] = items;
+        if (kind === 'image' || kind === 'font') await prepareImages([], items.map(entry => entry.asset));
+        const blob = await materialBlob(item);
+        if (!blob) throw new Error('Файл материала недоступен.');
+        if (decorUpload && kind === 'image' && blob.type !== 'image/png') throw new Error('Для оформления выберите изображение PNG.');
+        if (!current) return;
+        if (upload) await addExistingImages(items, upload, [...selected][0]);
+        else if (breathUpload) setBreathImage(item.asset, breathUpload);
+        else if (audioUpload) setProjectSounds(items.map(({ asset, name, duration }) => ({ asset, name, duration })), id);
+        else if (kind === 'font') {
+          await prepareFont(item.asset);
+          if (current) setProjectFont(item.asset, item.name, scope);
+        } else changeDecor(scope, { [decorUpload]: item.asset }, 'Оформление из материалов');
+      }
+    });
+  }
+
+  function saveProjectMaterials() {
+    const items = projectMaterials(game);
+    if (!items.length) { status = 'Сначала загрузите в игру изображения, звуки или шрифты.'; render(); return; }
+    const modal = document.createElement('dialog');
+    modal.className = 'card library-dialog';
+    modal.innerHTML = `<form><h2>Сохранить материалы игры</h2>
+      <label>Новая папка для выбранных файлов<input name="folder" value="${escape(game.title)}" maxlength="120"></label>
+      <div class="material-project-choices">${items.map((item, index) =>
+        `<label class="checkbox"><input type="checkbox" name="item" value="${index}" checked> ${escape(item.name)}</label>`).join('')}</div>
+      <div class="row"><button class="button primary">Сохранить выбранные</button><button type="button" class="button secondary">Отмена</button></div><p role="status"></p></form>`;
+    materialDialog = modal;
+    document.body.append(modal);
+    modal.querySelector('[type=button]').onclick = () => modal.close();
+    modal.addEventListener('close', () => modal.remove(), { once: true });
+    modal.querySelector('form').onsubmit = async event => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const group = data.getAll('item').map(index => items[Number(index)]);
+      const feedback = modal.querySelector('[role=status]');
+      if (!group.length) { feedback.textContent = 'Выберите хотя бы один материал.'; return; }
+      const submit = modal.querySelector('.primary');
+      submit.disabled = true;
+      importing = true;
+      try {
+        await registerProjectMaterials(group, { newFolder: data.get('folder').trim() });
+        modal.close();
+        status = `Сохранено в «Мои материалы»: ${group.length}.`;
+      } catch {
+        feedback.textContent = 'Не удалось сохранить материалы.';
+      } finally {
+        importing = false;
+        submit.disabled = false;
+        if (current) render();
+      }
+    };
+    modal.showModal();
+  }
+
+  function scaleDynamic(action) {
+    const items = game.elements.filter(item => isDynamic(item) && !item.locked &&
+      (action === 'scale-all' || selected.has(item.id)));
+    if (!items.length) { status = 'Выберите незакреплённые динамические объекты.'; render(); return; }
+    const minimum = Math.max(...items.map(item => 5 / item.size));
+    const maximum = Math.min(...items.map(item => 100 / item.size));
+    const factor = Math.min(maximum, Math.max(minimum, dynamicScale / 100));
+    const ids = new Set(items.map(item => item.id));
+    const limited = factor !== dynamicScale / 100;
+    dynamicScale = 100;
+    apply(draft => {
+      for (const item of draft.elements) if (ids.has(item.id)) item.size = Math.min(100, Math.max(5, item.size * factor));
+    }, true, null, 'Общий масштаб объектов');
+    if (limited) { status = `Масштаб ограничен диапазоном размеров: ${Math.round(factor * 100)}%.`; render(); }
+  }
+
   async function importBreathAsset(file, scope) {
     if (!file || importing) return;
     importing = true;
@@ -466,12 +604,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       const { blob, original, name } = await readImage(file, { pixels: false });
       const [{ asset }] = await saveImages([{ blob, original, name }]);
       if (!current) return;
-      changeBreath((draft, settings) => {
-        if (scope === 'common') Object.assign(settings.effect, { kind: 'replace', asset });
-        else for (const item of draft.elements.filter(element => isDynamic(element) && ids.has(element.id))) {
-          item.breathExit = { ...item.breathExit, kind: 'replace', asset };
-        }
-      }, 'Загрузка изображения для эффекта');
+      setBreathImage(asset, scope, ids);
     } catch (error) {
       status = error.message || 'Не удалось сохранить изображение для замены.';
       if (current) render();
@@ -505,15 +638,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       if (records.length) {
         await saveAudio(records);
         if (!current) return;
-        stopAudioPreview();
-        const metadata = records.map(({ blob, ...record }) => record);
-        changeAudio((draft, config) => {
-          if (replacing) {
-            const previous = config.library.find(sound => sound.id === replacing);
-            if (previous) config.library = config.library.map(sound => sound.id === replacing
-              ? { ...metadata[0], id: replacing, name: previous.name } : sound);
-          } else config.library.push(...metadata.map(sound => ({ ...sound, id: crypto.randomUUID() })));
-        }, replacing ? 'Замена аудиофайла' : 'Загрузка звуков');
+        setProjectSounds(records.map(({ blob, ...record }) => record), replacing);
         catalog = await audioCatalog();
       }
       status = failed.join(' ') || `Звуков загружено: ${records.length}.`;
@@ -604,14 +729,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       if (key === 'font') {
         const font = await saveFont(file);
         if (!current || game.id !== project) return;
-        apply(draft => {
-          draft.decor ??= {};
-          draft.decor.fonts = { ...draft.decor.fonts, [font]: file.name };
-          if (scope !== 'text') draft.decor[scope] = { ...draft.decor[scope], font };
-          else for (const item of draft.elements) {
-            if (ids.has(item.id) && !item.locked && item.type === 'text') item.textStyle = { ...item.textStyle, font };
-          }
-        }, true, null, 'Загрузка шрифта');
+        setProjectFont(font, file.name, scope, ids);
       } else {
         const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
         if (signature.join(',') !== '137,80,78,71,13,10,26,10') throw new Error('Выберите изображение PNG.');
@@ -758,6 +876,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         case 'breath-use-common':
           changeBreath(draft => { for (const item of selectedBreath(draft)) delete item.breathExit; }, 'Общий эффект исчезновения');
           break;
+        case 'choose-materials': pickMaterials(button); break;
+        case 'save-materials': saveProjectMaterials(); break;
+        case 'scale-all':
+        case 'scale-selected': scaleDynamic(action); break;
         case 'populate':
         case 'shuffle':
         case 'resize-population':
@@ -907,7 +1029,11 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   }
 
   async function addImages(images, type, replaceId) {
-    const assets = await saveImages(images);
+    return addExistingImages(await saveImages(images), type, replaceId);
+  }
+
+  async function addExistingImages(assets, type, replaceId) {
+    await prepareImages([], assets.map(item => item.asset));
     if (!current) return;
     apply(draft => {
       if (type === 'background') {
@@ -1066,6 +1192,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
 
   function input(event) {
     const field = event.target;
+    if (field.hasAttribute('data-dynamic-scale')) {
+      dynamicScale = field.valueAsNumber;
+      root.querySelector('[data-scale-label]').textContent = `${dynamicScale}%`;
+    }
     if (field.dataset.audioVolume) {
       changeAudio((draft, config) => { config.volumes[field.dataset.audioVolume] = field.valueAsNumber; },
         'Изменение громкости', false, field);
@@ -1156,6 +1286,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     window.removeEventListener('beforeunload', beforeUnload);
     window.removeEventListener('keydown', shortcuts);
     dialog?.close();
+    materialDialog?.close();
     detachArea();
     root.removeEventListener('toggle', toggle, true);
     detachManipulation();

@@ -15,7 +15,7 @@ function number(label, field, key, value, min, max) {
   return `<label>${label}<input type="number" data-${field}="${key}" value="${Number(value)}" min="${min}" max="${max}"></label>`;
 }
 
-export function populationPanel(game, config, open) {
+export function populationPanel(game, config, open, scale) {
   const moving = game.elements.filter(isDynamic);
   // One representative per uploaded asset, including the built-in dynamic object.
   const sources = new Map();
@@ -34,6 +34,12 @@ export function populationPanel(game, config, open) {
         ${number('Разброс размеров, %', 'population', 'spread', config.spread, 0, 90)}
       </div>
       <label class="dynamics-check"><input type="checkbox" data-population="randomAngle" ${config.randomAngle ? 'checked' : ''}> Случайный начальный угол</label>
+      <fieldset><legend>Общий масштаб объектов</legend>
+        <label><span data-scale-label>${scale}%</span><input type="range" min="10" max="200" value="${scale}" aria-label="Общий масштаб объектов" data-dynamic-scale></label>
+        <div class="row"><button class="button secondary" data-action="scale-all">Масштабировать все</button>
+        <button class="button secondary" data-action="scale-selected">Масштабировать выделенные</button></div>
+        <p>Размеры меняются пропорционально. Закреплённые объекты сохраняют размер.</p>
+      </fieldset>
       <fieldset><legend>Изображения для размножения</legend>
         ${[...sources.values()].map(item => `<label class="dynamics-check">
           <input type="checkbox" data-source="${escape(item.id)}" ${config.sources.includes(item.id) ? 'checked' : ''}>

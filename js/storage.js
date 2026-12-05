@@ -279,3 +279,29 @@ export function getPreview() {
     return null;
   }
 }
+
+const emptyMaterials = () => ({ items: {}, folders: {}, files: {}, layout: 'cards' });
+export async function readMaterials() {
+  return await access('preferences', 'readonly', store => store.get('material-library')) ?? emptyMaterials();
+}
+
+export async function updateMaterials(update) {
+  let result, failure;
+  try {
+    await access('preferences', 'readwrite', store => {
+      const request = store.get('material-library');
+      request.onsuccess = () => {
+        const state = request.result ?? emptyMaterials();
+        try {
+          result = update(state);
+          store.put(state, 'material-library');
+        } catch (error) {
+          failure = error;
+          store.transaction.abort();
+        }
+      };
+      return request;
+    });
+  } catch (error) { throw failure ?? error; }
+  return result;
+}

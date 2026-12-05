@@ -94,7 +94,10 @@ export function collectionDialog(type, addImages, persistence) {
       <div class="row"><strong data-zoom-title></strong><button class="button secondary" data-command="zoom-close">Закрыть увеличение</button></div>
       <div class="checker"><img alt=""></div>
     </section>
-    <div class="row"><button class="button primary" data-command="add" disabled>Добавить выбранные на поле</button>
+    <div class="row">${addImages ? '<button class="button primary" data-command="add" disabled>Добавить выбранные на поле</button>' : ''}
+    ${persistence.material ? `<label>Новая папка для коллекции<input data-material-folder maxlength="120" placeholder="Например, Куриные пёрышки"></label>
+    <button class="button secondary" data-command="material" disabled>Сохранить выбранные в материалы</button>
+    ${addImages ? '<button class="button secondary" data-command="both" disabled>Добавить на поле и сохранить в материалы</button>' : ''}` : ''}
     <button class="button secondary" data-command="download" disabled>Скачать все PNG (ZIP)</button></div>`;
   document.body.append(dialog);
   dialog.showModal();
@@ -275,7 +278,9 @@ export function collectionDialog(type, addImages, persistence) {
   }
 
   function updateButtons() {
-    dialog.querySelector('[data-command=add]').disabled = busy || !results.some(item => item.selected);
+    for (const control of dialog.querySelectorAll('[data-command=add], [data-command=material], [data-command=both]')) {
+      control.disabled = busy || !results.some(item => item.selected);
+    }
     dialog.querySelector('[data-command=download]').disabled = busy || !results.length;
     dialog.querySelector('[data-command=auto]').disabled = busy || !source;
     dialog.querySelector('[data-command=crop]').disabled = busy || !rectangle || splitting >= 0;
@@ -446,7 +451,8 @@ export function collectionDialog(type, addImages, persistence) {
     if (!button || busy) return;
     const index = Number(button.dataset.index);
     const item = results[index];
-    switch (button.dataset.command) {
+    const command = button.dataset.command;
+    switch (command) {
       case 'auto': run(autoSearch); break;
       case 'retry-save': checkpoint(); break;
       case 'crop':
@@ -543,6 +549,12 @@ export function collectionDialog(type, addImages, persistence) {
         break;
       case 'png': download(item.blob, `${item.name}.png`); break;
       case 'download': run(async () => download(await zipPng(results), 'Коллекция.zip'), false); break;
+      case 'material':
+      case 'both': run(async () => {
+        await persistence.material(results.filter(result => result.selected), dialog.querySelector('[data-material-folder]').value.trim(), command === 'both');
+        status.textContent = 'Выбранные изображения сохранены в материалах.';
+        if (command === 'both') dialog.close();
+      }, false); break;
       case 'add': run(async () => {
         await addImages(results.filter(result => result.selected), type);
         dialog.close();
@@ -557,7 +569,7 @@ export function collectionDialog(type, addImages, persistence) {
   dialog.addEventListener('submit', preventLeave);
   dialog.addEventListener('close', () => {
     if (!busy) clearResults();
-    persistence.close();
+    persistence.close?.();
     dialog.remove();
   }, { once: true });
   updateButtons();
