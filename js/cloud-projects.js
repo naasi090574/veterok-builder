@@ -117,11 +117,42 @@ export function scheduleCloudSync(id) {
     if (cloud.session?.user.id !== owner) return;
     try {
       const checkpoint = await cloudCheckpoint(owner, id);
-      if (!checkpoint) return;
+      if (!checkpoint) { status(id, 'Сохранено локально'); return; }
       if (navigator.onLine === false) status(id, 'Сохранено локально · нет соединения');
       else await syncProject(id);
     } catch { /* The local checkpoint survives any cloud failure. */ }
   }, 1400));
+}
+
+export async function enableProjectSync(id) {
+  const owner = cloud?.session?.user.id;
+  if (!owner) return;
+  await serial(id, async () => {
+    if (cloud.session?.user.id !== owner) return;
+    const checkpoint = await cloudCheckpoint(owner, id);
+    if (!checkpoint) await saveCloudCheckpoint(owner, id, { version: 0, pending: true });
+    scheduleCloudSync(id);
+  });
+}
+
+export async function cardCloudStatus(game) {
+  const owner = cloud?.session?.user.id;
+  if (!owner) return 'Локально';
+  const checkpoint = await cloudCheckpoint(owner, game.id);
+  if (!checkpoint) return 'Локально';
+  return cloudStatus(game.id) ||
+    (!checkpoint.pending && checkpoint.updatedAt === game.updatedAt ? 'Сохранено в облаке' : 'Сохранено локально');
+}
+
+export async function unpublishProject(id, revision) {
+  const owner = cloud?.session?.user.id;
+  if (!owner) throw new Error('Войдите в личный кабинет.');
+  return serial(id, async () => {
+    await assertOwner(owner);
+    if (await cloud.rpc('unpublish', { p_id: id, p_revision: revision }) !== true) {
+      throw new Error('Снятие с публикации не подтверждено.');
+    }
+  });
 }
 
 export async function markCloudMetadata(id) {

@@ -106,4 +106,34 @@ select pg_temp.assert((select count(*) from storage.objects where bucket_id = 'v
 select pg_temp.assert((select count(*) from storage.objects where bucket_id = 'game-publications') = 1,
   'existing bucket access unchanged');
 
+-- Only the owner of the active revision may revoke public access.
+set role authenticated;
+set request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
+do $$ begin
+  perform public.veterok_unpublish('feather', gen_random_uuid());
+  raise exception 'foreign owner unpublished a game';
+exception when insufficient_privilege then null;
+end $$;
+
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-4111-8111-111111111111';
+do $$ begin
+  perform public.veterok_unpublish('feather', gen_random_uuid());
+  raise exception 'stale revision unpublished a game';
+exception when sqlstate 'PT409' then null;
+end $$;
+select pg_temp.assert(public.veterok_unpublish('feather', (select revision from public.veterok_publication_current
+  where public_id = :'visible_id')), 'owner unpublishes current revision');
+select pg_temp.assert((select count(*) from public.veterok_publication_versions where public_id = :'visible_id') = 2,
+  'unpublishing preserves revisions');
+set role anon;
+set request.jwt.claim.sub = '';
+select pg_temp.assert(public.veterok_public_game(:'visible_id') is null, 'unreleased manifest is private');
+select pg_temp.assert((select count(*) from storage.objects where bucket_id = 'veterok-media') = 0,
+  'unreleased files are private');
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-4111-8111-111111111111';
+select pg_temp.assert(public.veterok_publish('feather',2,'{"version":1,"game":{"title":"Снова","elements":[]},"resources":{}}') = :'visible_id',
+  'republishing reuses the same address');
+
 rollback;

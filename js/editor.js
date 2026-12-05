@@ -1,5 +1,6 @@
+import { openPublicationLinks } from './publication-links.js';
 import { cloud, cloudEnabled } from './cloud-client.js';
-import { cloudStatus, observeCloudSync, publishProject, scheduleCloudSync, syncProject } from './cloud-projects.js';
+import { cloudStatus, enableProjectSync, observeCloudSync, publishProject, scheduleCloudSync, syncProject } from './cloud-projects.js';
 import { estimateWeight, paintWeight } from './game-weight.js';
 import { optimizedImage } from './image-optimization.js';
 import { chooseMaterials, collectMaterials } from './material-library.js';
@@ -104,7 +105,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   }
 
   async function load() {
-    let saveInitial = false;
+    let saveInitial = false, created = false;
     try {
       const implicit = !routeId || routeId === 'new';
       const resume = new URL(location.href).searchParams.has('resume') ? getPreview() : null;
@@ -117,7 +118,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       if (!game && id === 'demo' && !opened.blocked) game = demoGame();
       if (!game && !id && (implicit || createNew)) {
         game = defaults();
-        saveInitial = true;
+        created = saveInitial = true;
       }
     } catch {
       game = null;
@@ -128,7 +129,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       return;
     }
     // Establish a recoverable project before replacing the generic editor URL.
-    if (saveInitial) autosave.save(game);
+    if (saveInitial) saveLocalProject(created);
     identify();
     await Promise.all([
       prepareImages([game]).catch(() => { status = 'Не удалось прочитать изображения черновика.'; }),
@@ -185,6 +186,13 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     }
   }
 
+  function saveLocalProject(created = false) {
+    const id = game.id;
+    const saved = autosave.save(game);
+    if (created) saved.then(ok => { if (ok) return enableProjectSync(id); }).catch(() => {});
+    return saved;
+  }
+
   async function newGame() {
     await protect('Перед созданием новой игры', 'Создать новую игру? Текущий черновик останется в разделе «Мои игры».', async () => {
       if (!await autosave.flush() || !current) return;
@@ -198,7 +206,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       stopAudioPreview();
       loadDynamics();
       status = '';
-      autosave.save(game);
+      saveLocalProject(true);
       identify();
     });
   }
@@ -637,21 +645,6 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     });
   }
 
-  function showPublicLinks(id) {
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Публикация не подтверждена.');
-    const url = new URL(`./game.html?play=${id}`, location.href).href;
-    const modal = document.createElement('dialog');
-    modal.className = 'card library-dialog';
-    modal.innerHTML = `<form method="dialog"><h2>Игра опубликована</h2>
-      <label>Публичная ссылка<input readonly value="${escape(url)}"></label>
-      <label>Код для Genially<textarea readonly>${escape(`<iframe src="${url}&embed=1" width="960" height="540" allow="autoplay" title="Ветерок"></iframe>`)}</textarea></label>
-      <a class="button secondary" href="${escape(url)}" target="_blank" rel="noopener">Открыть опубликованную игру</a>
-      <button class="button primary">Готово</button></form>`;
-    materialDialog = modal;
-    document.body.append(modal);
-    modal.addEventListener('close', () => modal.remove(), { once: true });
-    modal.showModal();
-  }
 
   function scaleDynamic(action) {
     const items = game.elements.filter(item => isDynamic(item) && !item.locked &&
@@ -1086,7 +1079,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           try {
             if (publish) {
               const publicId = await publishProject(game.id);
-              if (current) showPublicLinks(publicId);
+              if (current) materialDialog = openPublicationLinks(publicId);
             } else await syncProject(game.id, { transfer: true, approveConflict: remote =>
               confirm(`Облачная игра «${remote.payload.game.title}» изменилась. Заменить её локальной версией?`) });
           } catch (error) {
@@ -1103,6 +1096,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           importing = true;
           try {
             const copy = await duplicateGame(game, detailsFor(await libraryState(), game.id), title.slice(0, 120));
+            enableProjectSync(copy.id).catch(() => {});
             if (current) location.hash = `editor/${encodeURIComponent(copy.id)}`;
           } catch {
             status = 'Не удалось сохранить копию игры.';

@@ -12,6 +12,7 @@ site = args.site.rstrip('/') + '/'
 fixture = 'https://fixture.supabase.co'
 owner = '11111111-1111-4111-8111-111111111111'
 public = 'ff111111-1111-4111-8111-111111111111'
+revision = 'aa111111-1111-4111-8111-111111111111'
 gameid = 'local-feather'
 drafts, covers, notes, materials, files, release = {}, {}, {}, {}, {}, {}
 offline = False
@@ -61,6 +62,10 @@ def mocked(route):
         assert drafts[data['p_id']]['version'] == data['p_version']
         release[public]=data['p_manifest']
         return send(public)
+    if path.endswith('/veterok_unpublish'):
+        assert data == {'p_id':gameid,'p_revision':revision}
+        release.pop(public)
+        return send(True)
     if path.endswith('/veterok_merge_catalog'):
         materials.update(data['p_materials'])
         return send(None)
@@ -68,7 +73,7 @@ def mocked(route):
     if path.endswith('/veterok_folders'): return send([])
     if path.endswith('/veterok_drafts'): return send(list(drafts.values()))
     if path.endswith('/veterok_games'): return send([{'local_id':gameid,'public_id':public}])
-    if path.endswith('/veterok_publication_current'): return send([{'public_id':public}] if release else [])
+    if path.endswith('/veterok_publication_current'): return send([{'public_id':public,'revision':revision}] if release else [])
     if path.endswith('/veterok_covers') or path.endswith('/veterok_method_cards'):
         key = parse_qs(url.query)['local_id'][0][3:]
         return send([{'payload': (covers if path.endswith('covers') else notes)[key]}])
@@ -77,7 +82,7 @@ def mocked(route):
 def context(browser):
     c=browser.new_context(viewport={'width':1500,'height':1000})
     c.route('**/js/cloud-config.js', lambda r:r.fulfill(content_type='application/javascript',
-        body=f'export const cloudConfig = {{ url: "{fixture}", publishableKey: "sb_publishable_fixture" }};'))
+        body=f'export const cloudConfig = {{ url: "{fixture}", publishableKey: "sb_publishable_fixture" }}; export const libraryUnpublishEnabled = true;'))
     c.route(fixture+'/**', mocked)
     return c
 
@@ -165,5 +170,29 @@ with sync_playwright() as pw:
     q.goto(site+'#profile')
     q.get_by_role('button',name='Выйти',exact=True).click()
     expect(q.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+    p.get_by_role('dialog').get_by_role('button',name='Готово').click()
+    p.goto(site+'#games')
+    card=p.locator(f'[data-game-id="{gameid}"]')
+    expect(card.get_by_text('Опубликована',exact=True)).to_be_visible()
+    card.get_by_role('button',name='Код для Genially',exact=True).click()
+    assert public in p.get_by_role('dialog').get_by_label('Код для Genially').input_value()
+    p.get_by_role('dialog').get_by_role('button',name='Готово').click()
+    card.get_by_role('button',name='Обновить публикацию').click()
+    expect(p.get_by_role('dialog').get_by_label('Публичная ссылка')).to_have_value(site+'game.html?play='+public)
+    p.get_by_role('dialog').get_by_role('button',name='Готово').click()
+    card.get_by_text('Управление игрой',exact=True).click()
+    card.get_by_role('button',name='Снять с публикации').click()
+    expect(card.get_by_text('Черновик',exact=True)).to_be_visible()
+    assert public not in release
+    card.get_by_role('button',name='Опубликовать',exact=True).click()
+    expect(p.get_by_role('dialog').get_by_label('Публичная ссылка')).to_have_value(site+'game.html?play='+public)
+    p.get_by_role('dialog').get_by_role('button',name='Готово').click()
+    p.goto(site+'#editor')
+    p.get_by_role('button',name='Новая игра',exact=True).click()
+    expect(p.locator('[data-title]')).to_have_value('Новая игра')
+    p.locator('[data-title]').fill('Автоматический черновик')
+    expect(p.locator('[data-cloud-save]')).to_contain_text('ожидает синхронизации')
+    expect(p.locator('[data-cloud-save]')).to_have_text('Сохранено в облаке')
+    assert any(row['payload']['game']['title']=='Автоматический черновик' for row in drafts.values())
     assert not errors,errors
     print('Mock API: sign-in, persisted session, deduplicated migration, offline sync, publication and anonymous media, restore, logout passed')
