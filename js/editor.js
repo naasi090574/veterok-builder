@@ -1,3 +1,5 @@
+import { cloud, cloudEnabled } from './cloud-client.js';
+import { cloudStatus, observeCloudSync, publishProject, scheduleCloudSync, syncProject } from './cloud-projects.js';
 import { estimateWeight, paintWeight } from './game-weight.js';
 import { optimizedImage } from './image-optimization.js';
 import { chooseMaterials, collectMaterials } from './material-library.js';
@@ -63,9 +65,19 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   let inputBase;
   let restoring = 0;
   let protecting = false;
-  const autosave = createAutosave(snapshot => games.checkpoint(snapshot, timeline), message => {
+  const autosave = createAutosave(snapshot => {
+    const checkpoint = games.checkpoint(snapshot, timeline);
+    if (cloudEnabled) checkpoint.saved.then(() => scheduleCloudSync(snapshot.id)).catch(() => {});
+    return checkpoint;
+  }, message => {
     const indicator = current && root.querySelector('[data-save-status]');
     if (indicator) indicator.textContent = message;
+  });
+  const unobserveCloud = observeCloudSync((id, message) => {
+    if (current && game?.id === id) {
+      const field = root.querySelector('[data-cloud-save]');
+      if (field) field.textContent = message;
+    }
   });
   let inputField;
   let population = { ...populationDefaults };
@@ -432,6 +444,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           <button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button>
           <button class="button secondary" data-action="save">Сохранить</button>
           <button class="button secondary" data-action="save-as">Сохранить как</button>
+          ${cloud?.session ? '<button class="button secondary" data-action="cloud-sync">В облако</button><button class="button primary" data-action="publish-cloud">Опубликовать</button>' : ''}
         </div>
       </div>
       <div class="row editor-project-actions">
@@ -450,7 +463,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           ${drawingArea ? '<button class="button secondary" data-action="draw-motion-area">Готово</button>' : ''}
           ${!right ? '<button class="button secondary" data-action="right">Настройки</button>' : ''}</div></div>
           <div class="canvas-stage">${canvasView()}</div>
-          <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p><p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
+          <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p>${cloudEnabled ? `<p data-cloud-save role="status">${escape(cloudStatus(game.id) || 'Сохранено локально')}</p>` : ''}<p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
           ${category === 'decor' ? decorPanel(game, decorTab) : ''}
           ${category === 'sound' ? audioPanel(game, selected, catalog, audioOpen, audioIndex) : ''}
           <details class="dynamics-section" data-weight-panel ${weightOpen ? 'open' : ''}>
@@ -622,6 +635,22 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       }, true, null, 'Оптимизация материалов игры');
       status = `Оптимизировано изображений: ${replacements.size}. Оригиналы сохранены.`;
     });
+  }
+
+  function showPublicLinks(id) {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Публикация не подтверждена.');
+    const url = new URL(`./game.html?play=${id}`, location.href).href;
+    const modal = document.createElement('dialog');
+    modal.className = 'card library-dialog';
+    modal.innerHTML = `<form method="dialog"><h2>Игра опубликована</h2>
+      <label>Публичная ссылка<input readonly value="${escape(url)}"></label>
+      <label>Код для Genially<textarea readonly>${escape(`<iframe src="${url}&embed=1" width="960" height="540" allow="autoplay" title="Ветерок"></iframe>`)}</textarea></label>
+      <a class="button secondary" href="${escape(url)}" target="_blank" rel="noopener">Открыть опубликованную игру</a>
+      <button class="button primary">Готово</button></form>`;
+    materialDialog = modal;
+    document.body.append(modal);
+    modal.addEventListener('close', () => modal.remove(), { once: true });
+    modal.showModal();
   }
 
   function scaleDynamic(action) {
@@ -1048,6 +1077,26 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           }
           break;
         case 'save': await autosave.save(game); break;
+        case 'cloud-sync':
+        case 'publish-cloud': {
+          if (!cloud?.session || importing || !await autosave.flush() || !current) break;
+          const publish = action === 'publish-cloud';
+          if (publish && !confirm('Опубликовать текущую версию? Игра будет доступна каждому, кто получит ссылку.')) break;
+          importing = true;
+          try {
+            if (publish) {
+              const publicId = await publishProject(game.id);
+              if (current) showPublicLinks(publicId);
+            } else await syncProject(game.id, { transfer: true, approveConflict: remote =>
+              confirm(`Облачная игра «${remote.payload.game.title}» изменилась. Заменить её локальной версией?`) });
+          } catch (error) {
+            status = error.message || 'Ошибка синхронизации.';
+          } finally {
+            importing = false;
+            if (current) render();
+          }
+          break;
+        }
         case 'save-as': {
           const title = prompt('Название копии игры', `${game.title} (копия)`)?.trim();
           if (!title || importing || !await autosave.flush() || !current) break;
@@ -1331,6 +1380,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   function dispose() {
     current = false;
     stopAudioPreview();
+    unobserveCloud();
     window.removeEventListener('beforeunload', beforeUnload);
     window.removeEventListener('keydown', shortcuts);
     dialog?.close();

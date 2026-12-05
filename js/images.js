@@ -1,4 +1,6 @@
 const urls = new Map();
+let remoteImage;
+export function useRemoteImages(reader) { remoteImage = reader; }
 let database;
 const maxPixels = 16_000_000;
 export const imageAccept = '.png,.jpg,.jpeg,.webp,.svg';
@@ -70,7 +72,7 @@ export function projectImageIds(game) {
 const pendingImages = new Map();
 export async function prepareImageIds(ids, fonts = []) {
   await Promise.all([...new Set(ids)].filter(id => id && !urls.has(id)).map(id => {
-    if (!pendingImages.has(id)) pendingImages.set(id, access('readonly', store => store.get(id))
+    if (!pendingImages.has(id)) pendingImages.set(id, (remoteImage ? remoteImage(id) : imageBlob(id))
       .then(blob => register(id, blob)).finally(() => pendingImages.delete(id)));
     return pendingImages.get(id);
   }));
@@ -80,6 +82,23 @@ export async function prepareImageIds(ids, fonts = []) {
 export async function prepareImages(games, extraIds = []) {
   const fonts = [...new Set(games.flatMap(game => Object.keys(game.decor?.fonts ?? {})))];
   await prepareImageIds([...fonts, ...extraIds, ...games.flatMap(projectImageIds)], fonts);
+}
+
+export async function restoreCloudImage(id, blob, original, variant) {
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('images', 'readwrite', { durability: 'strict' });
+    const store = tx.objectStore('images');
+    const insert = (key, value) => {
+      const exists = store.getKey(key);
+      exists.onsuccess = () => { if (!exists.result) store.add(value, key); };
+    };
+    insert(id, blob);
+    if (original) insert(`original:${id}`, original);
+    if (variant) insert(`variant:${id}`, variant);
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
 }
 
 export async function imageVariant(id) {

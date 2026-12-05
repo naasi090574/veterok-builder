@@ -1,7 +1,7 @@
 import { audioBlob } from './audio-store.js';
 import { builtinSounds } from './audio.js';
 
-function sourceBytes(ref, library) {
+function sourceBytes(ref, library, readAudio) {
   const [kind, id] = ref.split(':');
   if (kind === 'builtin' && Object.hasOwn(builtinSounds, id)) {
     return fetch(new URL(`../assets/audio/${id}.mp3`, import.meta.url)).then(response => {
@@ -11,7 +11,7 @@ function sourceBytes(ref, library) {
   }
   const asset = kind === 'custom' && library.find(sound => sound.id === id)?.asset;
   if (!asset) return Promise.reject(new Error('Звук недоступен.'));
-  return audioBlob(asset).then(blob => {
+  return readAudio(asset).then(blob => {
     if (!blob) throw new Error('Аудиофайл отсутствует в браузере.');
     return blob.arrayBuffer();
   });
@@ -19,7 +19,7 @@ function sourceBytes(ref, library) {
 
 const builtinBytes = new Map();
 
-export function createAudioEngine({ library, volumes, muted = false, onError = () => {} }) {
+export function createAudioEngine({ library, volumes, muted = false, onError = () => {}, readAudio = audioBlob }) {
   const bytes = new Map(), buffers = new Map(), jobs = new Set();
   let context, master, compressor;
   let closed = false;
@@ -33,7 +33,7 @@ export function createAudioEngine({ library, volumes, muted = false, onError = (
     const key = assetKey(ref);
     const cache = ref.startsWith('builtin:') ? builtinBytes : bytes;
     if (!cache.has(key)) {
-      const reading = sourceBytes(ref, library);
+      const reading = sourceBytes(ref, library, readAudio);
       reading.catch(() => { if (cache.get(key) === reading) cache.delete(key); });
       cache.set(key, reading);
     }

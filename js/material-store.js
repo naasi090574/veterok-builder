@@ -1,3 +1,5 @@
+import { digestBytes } from './media-digest.js';
+export { digestBytes } from './media-digest.js';
 import { audioBlob, inspectAudio, saveAudio } from './audio-store.js';
 import { imageBlob, projectImageIds, readImage, saveFont, saveImages } from './images.js';
 import { games, libraryState, readMaterials, updateMaterials } from './storage.js';
@@ -18,10 +20,6 @@ export async function materialOriginal(item) {
   return (item.kind === 'image' && await imageBlob(`original:${item.asset}`)) || await materialBlob(item);
 }
 
-export async function digestBytes(bytes) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-    byte => byte.toString(16).padStart(2, '0')).join('');
-}
 
 function extension(blob, kind) {
   const ext = imageTypes[blob.type] ?? soundTypes[blob.type];
