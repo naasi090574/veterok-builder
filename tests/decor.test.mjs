@@ -9,7 +9,7 @@ test('hidden breath control preserves the configured field or object mode', () =
   assert.equal(effectiveBreathMode({}, 'button'), 'button');
   assert.equal(effectiveBreathMode({ decor: { breath: { visible: false } } }, 'button'), 'field');
   assert.equal(decorationMarkup(game, 'breath'), '');
-  assert.match(decorationMarkup(game, 'breath', true), /decor-editing/);
+  assert.equal(decorationMarkup(game, 'breath', { selected: true }), '');
 });
 
 test('decoration overrides one control without altering existing preferences', () => {
@@ -33,4 +33,15 @@ test('counter paints the current progress after advance, undo and reset', () => 
   assert.equal(node.innerHTML, '<span>★</span><span>☆</span><span>☆</span>');
   paintCounter(node, { mode: 'bar' }, 1, 2);
   assert.match(node.innerHTML, /width:50%/);
+});
+
+test('editor controls expose selection without player action attributes', () => {
+  const game = { decor: { sound: { visible: true, text: 'Звук включён', mutedText: 'Звук выключен' } } };
+  const sound = decorationMarkup(game, 'sound', { selected: true, muted: true });
+  const restart = decorationMarkup(game, 'restart', { selected: false });
+  assert.match(sound, /decor-selected/);
+  assert.match(sound, /aria-pressed="true"/);
+  assert.match(sound, /Звук выключен/);
+  assert.doesNotMatch(restart, /decor-selected/);
+  assert.doesNotMatch(sound + restart, /data-breath-trigger|data-hud-service/);
 });

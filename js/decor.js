@@ -55,16 +55,16 @@ export function paintCounter(node, config, done, total) {
 export function decorationMarkup(game, key, editor = false) {
   const config = decoration(game, key);
   const control = ['breath', 'restart', 'sound'].includes(key);
-  if (!editor && (control ? !config.visible : config.mode === 'none' && (key !== 'reward' || config.effect === 'none'))) return '';
+  if (control ? !config.visible : config.mode === 'none' && (key !== 'reward' || config.effect === 'none')) return '';
   const position = `--hud-x:${number(config.x, 0, 100)}%;--hud-y:${number(config.y, 0, 100)}%;--hud-width:${number(config.width, 3, 100)}%;--hud-gap:${number(config.gap, 0, 10)}cqw;opacity:${number(config.opacity, 0, 100) / 100};`;
   const shape = control ? `background:${config.transparent ? 'transparent' : color(config.background)};border-radius:${number(config.shape === 'pill' ? 50 : config.shape === 'square' ? 0 : config.radius, 0, 50)}cqw;outline:${number(config.border, 0, 1)}cqw solid ${color(config.outlineColor)};box-shadow:${config.shadow ? '0 .4cqw 1cqw #173e4655' : 'none'};` : '';
-  const tag = control && !editor ? 'button' : 'div';
+  const tag = control ? 'button' : 'div';
   const action = key === 'breath' ? 'data-breath-trigger' : 'data-hud-service';
-  let content = control ? (key === 'sound' ? soundFace(config, false) : image(config.image) + escape(config.text)) : '';
+  let content = control ? (key === 'sound' ? soundFace(config, !!editor?.muted) : image(config.image) + escape(config.text)) : '';
   if (key === 'reward') content = (['image', 'both'].includes(config.mode) ? image(config.image) : '') +
     (['text', 'both'].includes(config.mode) ? escape(config.text) : '');
-  if (editor && !content && key !== 'counter') content = escape(labels[key]);
-  return `<${tag} class="decor-item decor-${key}${control ? ' decor-control' : ''}${key === 'sound' && !editor ? ' sound-toggle' : ''}${editor ? ' decor-editing' : ''}" data-decoration="${key}" ${editor ? 'title="Перетащите для перемещения"' : control ? `type="button" aria-label="${labels[key]}" ${action}` : key === 'reward' ? 'hidden' : 'aria-hidden="true"'} data-hover="${!!config.hover}" data-press="${!!config.press}" style="${position}${typography(config)};${shape}">${content}</${tag}>`;
+  if (editor && !content && key === 'reward') content = escape(labels[key]);
+  return `<${tag} class="decor-item decor-${key}${control ? ' decor-control' : ''}${key === 'sound' ? ' sound-toggle' : ''}${editor ? ' decor-editing' : ''}${editor?.selected ? ' decor-selected' : ''}" data-decoration="${key}" ${editor ? `title="Перетащите для перемещения" ${control ? `type="button" aria-label="Настроить: ${labels[key]}" aria-pressed="${!!editor.selected}"` : ''}` : control ? `type="button" aria-label="${labels[key]}" ${action}` : key === 'reward' ? 'hidden' : 'aria-hidden="true"'} data-hover="${!!config.hover}" data-press="${!!config.press}" style="${position}${typography(config)};${shape}">${content}</${tag}>`;
 }
 
 export function rewardEnabled(config) {
