@@ -16,7 +16,7 @@ function archiveDetails(details) {
     .filter(key => typeof details[key] === 'string').map(key => [key, details[key].slice(0, 3000)]));
 }
 
-function base64(bytes) {
+export function base64(bytes) {
   if (bytes.toBase64) return bytes.toBase64();
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 16384) {
@@ -25,7 +25,7 @@ function base64(bytes) {
   return btoa(binary);
 }
 
-const unbase64 = value => Uint8Array.fromBase64 ? Uint8Array.fromBase64(value, { lastChunkHandling: 'strict' }) :
+export const unbase64 = value => Uint8Array.fromBase64 ? Uint8Array.fromBase64(value, { lastChunkHandling: 'strict' }) :
   Uint8Array.from(atob(value), char => char.charCodeAt(0));
 const arrays = { Uint8Array, Uint8ClampedArray, Uint16Array, Int16Array, Uint32Array, Int32Array };
 

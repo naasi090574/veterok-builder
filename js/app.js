@@ -1,3 +1,4 @@
+import { mountMaterials } from './material-library.js';
 import { icon } from './icons.js';
 import { formats } from './model.js';
 import { games, readLocal, writeLocal } from './storage.js';
@@ -59,12 +60,6 @@ function home() {
   <section class="demo-strip card"><span class="tile-icon mint">${icon('wind', 23)}</span><div><h3>Воздушный змей</h3><p>Демонстрационное упражнение</p></div><a class="button secondary" href="#editor/demo" data-open-draft="demo">Открыть в редакторе ${icon('arrow', 16)}</a></section>`;
 }
 
-function materials() {
-  return `<div class="page-heading"><div><h1>Мои материалы</h1><p>Встроенные материалы доступны в редакторе игр.</p></div></div>
-  <div class="cards">${[['Фоны', 'Мятный луг, ясное небо и светлый фон', 'image', 'mint'], ['Объекты', 'Воздушный змей и облако', 'layers', 'blue'], ['Звуки', 'Короткий звуковой сигнал', 'sound', 'sand']].map(([label, copy, symbol, color]) => `
-    <article class="card shortcut"><span class="tile-icon ${color}">${icon(symbol, 24)}</span><h2>${label}</h2><p>${copy}</p></article>`).join('')}</div>`;
-}
-
 function settings() {
   const { format = '16:9', sound = true } = readLocal('settings', {});
   return `<div class="page-heading"><div><h1>Общие настройки</h1><p>Параметры новых игр и игрового режима</p></div></div>
@@ -99,11 +94,12 @@ async function render() {
   previous?.();
   dispose = undefined;
   const page = route();
-  const views = { home, games: () => '', materials, settings, profile, editor: () => '' };
+  const views = { home, games: () => '', materials: () => '', settings, profile, editor: () => '' };
   root.innerHTML = shell(views[page]());
   const main = root.querySelector('main');
   if (page === 'editor') dispose = mountEditor(main, location.hash.slice(1).split('/')[1], { createNew: createOnOpen });
   if (page === 'games') dispose = mountLibrary(main);
+  if (page === 'materials') dispose = mountMaterials(main);
   createOnOpen = false;
   const studioLink = root.querySelector('[data-studio-return]');
   studioLink.addEventListener('click', async event => {

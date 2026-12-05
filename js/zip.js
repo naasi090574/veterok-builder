@@ -1,5 +1,9 @@
-// PNG files are already compressed, so the ZIP uses stored entries.
-export async function zipPng(images) {
+export function zipPng(images) {
+  return zipFiles(images.map(image => ({ ...image, name: `${image.name}.png` })));
+}
+
+// Media files are already compressed, so the ZIP uses stored entries.
+export async function zipFiles(images) {
   const entries = [];
   const directory = [];
   const encoder = new TextEncoder();
@@ -11,7 +15,7 @@ export async function zipPng(images) {
   let offset = 0;
   let directoryLength = 0;
   for (const { name, blob } of images) {
-    const filename = encoder.encode(`${name}.png`);
+    const filename = encoder.encode(name);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let crc = 0xffffffff;
     for (const byte of bytes) crc = (crc >>> 8) ^ table[(crc ^ byte) & 255];

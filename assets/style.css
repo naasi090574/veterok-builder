@@ -389,3 +389,17 @@ input[type=checkbox] { accent-color: var(--green); width: 17px; height: 17px; }
 .library-import:focus-within { outline: 2px solid #178674; }
 .library-empty { padding: 18px; }
 @media (max-width: 590px) { .library-list .library-game { display: block; } }
+
+.material-preview { height: 140px; width: 100%; display: grid; place-items: center; overflow: hidden; }
+.material-preview img { width: 100%; height: 100%; object-fit: contain; }
+.material-font { font-size: clamp(18px, 3vw, 32px); padding: 10px; text-align: center; background: #e4f4ed; }
+.material-audio { background: #e6f0f7; color: #355a6d; font-weight: 650; }
+.material-picker { width: min(94vw, 850px); max-height: 88dvh; padding: 20px; color: inherit; }
+.material-picker::backdrop { background: #12362f66; }
+.material-picker .library-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+.material-picker .page-heading { row-gap: 8px; }
+.material-large { width: min(94vw, 660px); }
+.material-large .material-preview { height: min(55dvh, 480px); margin-block: 12px; }
+.material-source-picker { margin: 4px 0 8px; }
+.material-project-choices { max-height: 45dvh; overflow: auto; }
+.material-upload-hint { display: block; color: var(--muted); font-size: .78rem; }
