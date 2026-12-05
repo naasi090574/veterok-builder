@@ -30,6 +30,7 @@ function shell(content) {
   return `<div class="layout">
     <aside class="sidebar" id="site-nav">
       <a class="brand" href="#home"><span class="brand-icon">${icon('wind', 24)}</span><strong>Ветерок<small>Рабочее пространство</small></strong></a>
+      <a class="button secondary studio-return" data-studio-return href="https://naasi090574.github.io/logoped-studio/">← Все конструкторы</a>
       <nav aria-label="Разделы сайта">
         <p>ПРОСТРАНСТВО</p>${['home', 'editor', 'games', 'materials'].map(nav).join('')}
         <p>УПРАВЛЕНИЕ</p>${['settings', 'profile'].map(nav).join('')}
@@ -104,6 +105,27 @@ async function render() {
   if (page === 'editor') dispose = mountEditor(main, location.hash.slice(1).split('/')[1], { createNew: createOnOpen });
   if (page === 'games') dispose = mountLibrary(main);
   createOnOpen = false;
+  const studioLink = root.querySelector('[data-studio-return]');
+  studioLink.addEventListener('click', async event => {
+    const editor = dispose;
+    if (!editor?.flush || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (studioLink.dataset.opening) return;
+    studioLink.dataset.opening = 'true';
+    const wasInert = main.inert;
+    main.inert = true;
+    try {
+      if (await editor.flush()) {
+        if (studioLink.isConnected && dispose === editor) location.assign(studioLink.href);
+        return;
+      }
+    } catch { /* Warn and keep the editor open if saving rejects. */ }
+    finally {
+      main.inert = wasInert;
+      delete studioLink.dataset.opening;
+    }
+    if (studioLink.isConnected) alert('Не удалось завершить сохранение черновика. Вы остались в редакторе. Дождитесь сохранения или нажмите «Сохранить» и повторите переход.');
+  });
   for (const link of root.querySelectorAll('[data-create-game], [data-open-draft]')) {
     link.addEventListener('click', async event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
