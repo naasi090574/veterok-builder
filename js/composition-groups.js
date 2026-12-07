@@ -5,6 +5,12 @@ export function groupNumber(item) {
   return Number.isInteger(number) && number >= 1 && number <= 150 ? number : null;
 }
 
+export function singleMarqueeGroup(elements, ids) {
+  const hits = new Set(ids);
+  const numbers = new Set(elements.filter(item => hits.has(item.id)).map(groupNumber));
+  return numbers.size === 1 ? numbers.values().next().value : null;
+}
+
 export function groupMembers(elements) {
   const groups = new Map();
   for (const item of elements) {

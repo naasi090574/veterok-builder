@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alphaHull, insideMarquee } from '../js/selection-geometry.js';
-import { cloneComposition } from '../js/composition-groups.js';
+import { cloneComposition, singleMarqueeGroup } from '../js/composition-groups.js';
 
 test('transparent PNG margins are excluded and faint pixels still count', () => {
   const rgba = new Uint8ClampedArray(8 * 8 * 4);
@@ -22,4 +22,14 @@ test('duplicating an incomplete group keeps spacing near the edge and drops orig
   assert.equal(copies[1].x - copies[0].x, 12);
   assert.equal(copies[1].y - copies[0].y, 11);
   assert.ok(copies.every(item => !Object.hasOwn(item, 'breathGroup')));
+});
+
+test('a marquee can expand only when every hit belongs to one group', () => {
+  const pieces = [{ id: 'a', breathGroup: 1 }, { id: 'b', breathGroup: 1 },
+    { id: 'c', breathGroup: 2 }, { id: 'stem' }];
+  assert.equal(singleMarqueeGroup(pieces, ['a']), 1);
+  assert.equal(singleMarqueeGroup(pieces, ['a', 'b']), 1);
+  assert.equal(singleMarqueeGroup(pieces, ['a', 'c']), null);
+  assert.equal(singleMarqueeGroup(pieces, ['a', 'stem']), null);
+  assert.equal(singleMarqueeGroup(pieces, []), null);
 });

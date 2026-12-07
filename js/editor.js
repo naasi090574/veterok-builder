@@ -1,6 +1,6 @@
 import { pickCanvasPiece } from './selection-geometry.js';
 import { bindCanvasSelection, paintCompositionFrame } from './canvas-selection.js';
-import { cloneComposition, groupLabel, groupMembers, groupNumber, nextGroup } from './composition-groups.js';
+import { cloneComposition, groupLabel, groupMembers, groupNumber, singleMarqueeGroup, nextGroup } from './composition-groups.js';
 import { openPublicationLinks } from './publication-links.js';
 import { cloud, cloudEnabled } from './cloud-client.js';
 import { cloudStatus, enableProjectSync, observeCloudSync, publishProject, scheduleCloudSync, syncProject } from './cloud-projects.js';
@@ -323,7 +323,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         ${button('remove', 'Удалить выделенное', !items.some(item => !item.locked))}
       </div>
       <small>${items.length ? `${number ? escape(groupLabel(game, number)) + ' · ' : ''}Выбрано: ${items.length} · Alt + нажатие — один объект` :
-        'Потяните мышью из пустого места, чтобы выделить объекты рамкой.'}</small>
+        'Потяните рамку из пустого места. Если она попала только в одну группу, выделится вся группа. Alt — отдельные объекты.'}</small>
       ${number ? `<details class="group-extra"><summary>Настройки группы</summary><div class="row">
         ${button('rename', 'Назвать группу', false, true)}
         ${button('hidden', items.every(item => item.hidden) ? 'Показать группу' : 'Скрыть группу', false, true)}
@@ -1510,8 +1510,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     blocked: () => !game || protecting || drawingArea,
     composition: () => selectedComposition().items,
     clear() { selected.clear(); },
-    select(ids, additive) {
-      selected = new Set(additive ? [...selected, ...ids] : ids);
+    select(ids, additive, individual) {
+      const group = !individual && singleMarqueeGroup(game.elements, ids);
+      const hits = group ? expandSelection(ids) : ids;
+      selected = new Set(additive ? [...selected, ...hits] : hits);
       loadMotionForm();
       render();
     },
