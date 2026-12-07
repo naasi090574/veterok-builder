@@ -528,7 +528,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       }
       for (const item of draft.elements) {
         if (isDynamic(item) && (all || selected.has(item.id))) {
-          item.kinetics = structuredClone(all ? { ...settings, area: 'shared' } : settings);
+          item.kinetics = structuredClone(settings);
         }
       }
     }, true, null, action === 'reset-motion' ? 'Сброс движения' : all ? 'Общее движение и область' : 'Движение и область выбранных объектов');
