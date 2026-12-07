@@ -328,7 +328,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         ${button('rename', 'Назвать группу', false, true)}
         ${button('hidden', items.every(item => item.hidden) ? 'Показать группу' : 'Скрыть группу', false, true)}
         ${button('locked', items.every(item => item.locked) ? 'Открепить группу' : 'Закрепить группу', false, true)}
-        ${!game.breath || game.breath.grouping !== 'manual' || game.breath.mode === 'object' ?
+        ${game.breath?.mode !== 'group' && (!game.breath || game.breath.grouping !== 'manual' || game.breath.mode === 'object') ?
           button('manual', 'Разлетаться по группам', false, true) : ''}
       </div></details>` : ''}
     </section>`;
@@ -455,10 +455,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     let breathNumbers;
     if (category === 'breath' && game.breath) {
       const settings = breathSettings(game);
-      if (settings.mode !== 'object' && settings.grouping !== 'random') {
+      if (settings.mode === 'group' || (settings.mode !== 'object' && settings.grouping !== 'random')) {
         breathNumbers = editorBreathPlan(game).numbers;
-        if (settings.grouping === 'manual') {
-          for (const item of orderedBreath(game)) if (item.breathGroup) breathNumbers.set(item.id, item.breathGroup);
+        if (settings.grouping === 'manual' || settings.mode === 'group') {
+          for (const item of orderedBreath(game)) if (item.breathGroup && (settings.mode !== 'group' || breathNumbers.has(item.id))) breathNumbers.set(item.id, item.breathGroup);
         }
       }
     }

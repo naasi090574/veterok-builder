@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { breathSettings, exitFor, makeBreathPlan } from '../js/breath.js';
+import { breathSettings, exitFor, makeBreathPlan, radialAngle } from '../js/breath.js';
 
 function game(size, breath, overrides = {}) {
   const elements = Array.from({ length: size }, (_, i) => ({ id: String(i), type: 'dynamic', ...overrides[i] }));
@@ -49,4 +49,25 @@ test('object selection has one action per item and inherits missing exit fields'
   ]);
   assert.deepEqual(makeBreathPlan(draft).groups.map(group => group.length), [1, 1, 1]);
   assert.deepEqual(exitFor(draft.elements[0], breathSettings(draft)), { kind: 'replace', speed: 2, duration: 0.55, smoothness: 65, asset: 'new-art' });
+});
+
+test('group clicks use explicit breath groups regardless of configured count or order', () => {
+  const draft = game(5, { mode: 'group', grouping: 'random', count: 1 }, {
+    0: { breathGroup: 41 }, 1: { breathGroup: 6 }, 2: { breathGroup: 41 }, 3: { breathGroup: 150 }
+  });
+  const plan = makeBreathPlan(draft);
+  assert.deepEqual(plan.groups.map(group => group.map(item => item.id)), [['0', '2'], ['1'], ['3']]);
+  assert.equal(plan.numbers.get('2'), plan.numbers.get('0'));
+  assert.equal(plan.numbers.has('4'), false);
+  assert.match(plan.warnings.join(' '), /без группы/);
+  const old = makeBreathPlan({ ...draft, breath: { mode: 'object' } });
+  assert.equal(old.groups.length, 5);
+  assert.ok(old.groups.every(group => group.length === 1));
+});
+
+test('outward flight uses the field aspect and handles the exact center', () => {
+  const center = { x: 50, y: 50 };
+  assert.equal(radialAngle({ x: 60, y: 30 }, center, 2, 0), -Math.PI / 4);
+  assert.equal(radialAngle({ x: 40, y: 50 }, center, 2, 0), Math.PI);
+  assert.equal(radialAngle(center, center, 2, 1.5), 1.5);
 });

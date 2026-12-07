@@ -1,30 +1,60 @@
 import { watchPlayerVisibility } from './player-visibility.js';
 import { decoration, decorationMarkup, effectiveBreathMode, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
-import { breathSettings, exitFor, makeBreathPlan } from './breath.js';
+import { breathSettings, exitFor, makeBreathPlan, radialAngle } from './breath.js';
 import { prepareImageIds, imageUrl } from './images.js';
-import { animateMotion } from './motion.js';
+import { advanceMotion, animateMotion, createMotion } from './motion.js';
+import { pickCanvasPiece } from './selection-geometry.js';
 import { escape, scene } from './scene.js';
 
-function flight(kind, stage, node) {
+function flightAngle(kind, stage, item, center) {
   const directions = { up: -90, down: 90, left: 180, right: 0, diagonal: -45 };
-  const degrees = kind === 'scatter' ? Math.random() * 360 : directions[kind];
-  if (degrees === undefined) return null;
-  const distance = Math.hypot(stage.clientWidth, stage.clientHeight) + Math.max(node.offsetWidth, node.offsetHeight);
-  const angle = degrees * Math.PI / 180;
-  return `translate(${Math.cos(angle) * distance}px,${Math.sin(angle) * distance}px)`;
+  if (kind === 'scatter') return Math.random() * 2 * Math.PI;
+  if (kind === 'radial' && center) return radialAngle(item, center, stage.clientWidth / stage.clientHeight, Math.random() * 2 * Math.PI);
+  return Object.hasOwn(directions, kind) ? directions[kind] * Math.PI / 180 : null;
 }
 
-function exitFrames(effect, stage, node, replace) {
+function exitFrames(effect, stage, node, replace, item, center, motionDefaults) {
   const style = getComputedStyle(node);
   const base = style.transform === 'none' ? 'translate(0px,0px)' : style.transform;
   const opacity = Number(style.opacity);
-  const first = { transform: base, opacity };
-  const path = flight(effect.kind, stage, node);
-  if (path) return [first, { transform: `${path} ${base}`, opacity: 0 }];
-  if (effect.kind === 'pop') return [first, { transform: `${base} scale(1.2)`, opacity, offset: 0.28 },
-    { transform: `${base} scale(.05)`, opacity: 0 }];
-  if (effect.kind === 'shrink') return [first, { transform: `${base} scale(0)`, opacity: 0 }];
-  return [first, { transform: base, opacity: replace ? opacity * 0.2 : 0 }];
+  const direction = flightAngle(effect.kind, stage, item, center);
+  const lastOpacity = replace ? opacity * 0.2 : 0;
+  const geometry = { width: stage.clientWidth, height: stage.clientHeight, pieceWidth: node.offsetWidth, pieceHeight: node.offsetHeight };
+  const distance = Math.hypot(geometry.width, geometry.height) + Math.max(geometry.pieceWidth, geometry.pieceHeight);
+  if (!center || !item.kinetics) {
+    const first = { transform: base, opacity };
+    if (direction !== null) return [first, { transform: `translate(${Math.cos(direction) * distance}px,${Math.sin(direction) * distance}px) ${base}`, opacity: 0 }];
+    if (effect.kind === 'pop') return [first, { transform: `${base} scale(1.2)`, opacity, offset: 0.28 },
+      { transform: `${base} scale(.05)`, opacity: 0 }];
+    if (effect.kind === 'shrink') return [first, { transform: `${base} scale(0)`, opacity: 0 }];
+    return [first, { transform: base, opacity: lastOpacity }];
+  }
+
+  const state = createMotion(item, motionDefaults);
+  const duration = Math.max(0.04, effect.duration / Math.max(0.25, effect.speed)) * (replace ? 0.55 : 1);
+  const samples = Math.min(60, Math.max(12, Math.ceil(duration * 30)));
+  const start = advanceMotion(state, 0, geometry);
+  const dt = duration / samples;
+  const substeps = Math.ceil(dt / 0.05);
+  let value = start;
+  let rotation = 0;
+  return Array.from({ length: samples + 1 }, (_, step) => {
+    if (step) for (let i = 0; i < substeps; i++) {
+      const next = advanceMotion(state, dt / substeps, geometry);
+      rotation += ((next.angle - value.angle + 540) % 360) - 180;
+      value = next;
+    }
+    const t = step / samples;
+    const x = value.x - start.x + (direction === null ? 0 : Math.cos(direction) * distance * t);
+    const y = value.y - start.y + (direction === null ? 0 : Math.sin(direction) * distance * t);
+    const effectScale = effect.kind === 'shrink' ? 1 - t : effect.kind === 'pop' ?
+      (t < .28 ? 1 + .2 * t / .28 : 1.2 - 1.15 * (t - .28) / .72) : 1;
+    const fade = effect.kind === 'pop' ? Math.max(0, (t - .28) / .72) : t;
+    return {
+      transform: `translate(${x}px,${y}px) ${base} rotate(${rotation}deg) scale(${effectScale * value.scale / start.scale})`,
+      opacity: opacity + (lastOpacity - opacity) * fade
+    };
+  });
 }
 
 export function startBreathGame(root, game, { back, preview, embedded, gameAudio, readAudio }) {
@@ -33,8 +63,10 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
   const planGame = { ...game, breath: settings };
   let plan = makeBreathPlan(planGame);
   const objectMode = settings.mode === 'object';
+  const groupMode = settings.mode === 'group';
+  const clickMode = objectMode || groupMode;
   const fieldMode = settings.mode === 'field';
-  const targets = objectMode ? new Set(plan.groups.flatMap(group => group.map(item => item.id))) : undefined;
+  const targets = clickMode ? new Set(plan.numbers.keys()) : undefined;
   document.title = `${game.title} · Ветерок`;
   root.innerHTML = `${embedded ? '' : `<div class="player-head"><a class="button secondary" href="${back}">${preview ? 'В редактор' : 'На главную'}</a></div>
     <h1>${escape(game.title)}</h1>`}
@@ -46,8 +78,9 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
       ${game.decor?.restart ? '' : '<button class="button secondary" data-breath-restart hidden>Начать заново</button>'}
     </div>`;
   const stage = root.querySelector('.scene');
+  if (groupMode) stage.classList.add('breath-group-click');
   const nodes = new Map([...stage.querySelectorAll('[data-piece]')].map(node => [node.dataset.piece, node]));
-  const motion = animateMotion(stage, game.elements, nodes, game.motionDefaults);
+  const motion = animateMotion(stage, groupMode ? [] : game.elements, nodes, game.motionDefaults);
   const customized = key => !!game.decor?.[key];
   for (const key of ['restart', 'sound', 'counter', 'reward']) {
     if (customized(key)) stage.insertAdjacentHTML('beforeend', decorationMarkup(game, key));
@@ -100,7 +133,7 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
     warning.textContent = plan.warnings.join(' ');
     if (reward) reward.hidden = !complete || !settings.reward;
     for (const layer of rewardLayers) layer.hidden = customized('reward') || !complete || !settings.reward || settings.clean;
-    if (restart && !customized('restart')) restart.hidden = !complete || !settings.restart;
+    if (restart && !customized('restart')) restart.hidden = (!groupMode && !complete) || !settings.restart;
     undoButton.disabled = !history.length;
     if (trigger) {
       trigger.disabled = !plan.groups.length || history.length >= plan.groups.length || (settings.block && running.size > 0);
@@ -150,18 +183,18 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
     finished(action);
   }
 
-  function prepareExit(item) {
+  function prepareExit(item, center) {
     const node = nodes.get(item.id);
     const preferred = exitFor(item, settings);
     const asset = preferred.kind === 'replace' && imageUrl(preferred.asset);
-    const effect = preferred.kind === 'replace' && !asset ? { ...preferred, kind: 'fade' } : preferred;
-    const frames = effect.kind === 'instant' ? null : exitFrames(effect, stage, node, asset);
+    const effect = (preferred.kind === 'replace' && !asset) || (preferred.kind === 'radial' && !center) ? { ...preferred, kind: 'fade' } : preferred;
+    const frames = effect.kind === 'instant' ? null : exitFrames(effect, stage, node, asset, item, center, game.motionDefaults);
     return { item, node, asset, effect, frames };
   }
 
   function process({ item, node, asset, effect, frames }, action) {
     motion.freeze(item.id, true);
-    if (objectMode) {
+    if (clickMode) {
       node.setAttribute('aria-disabled', 'true');
       node.tabIndex = -1;
     }
@@ -176,7 +209,7 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
       { ...timing, duration: asset ? duration * 0.55 : duration });
     running.set(item.id, animation);
     // Remove the movement-area crop only after capturing the current transform.
-    if (['up', 'down', 'right', 'left', 'diagonal', 'scatter'].includes(effect.kind)) {
+    if (['up', 'down', 'right', 'left', 'diagonal', 'scatter', 'radial'].includes(effect.kind)) {
       clips.set(item.id, node.style.clipPath);
       node.style.clipPath = '';
     }
@@ -208,8 +241,9 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
     sound?.activate();
     const now = performance.now();
     if (now - lastAction < settings.interval || history.length >= plan.groups.length) return;
-    if (!objectMode && settings.block && running.size) return;
-    const group = objectMode ? plan.groups.find(([item]) => item.id === id && !processed.has(id)) : plan.groups[history.length];
+    if (!clickMode && settings.block && running.size) return;
+    const group = clickMode ? plan.groups[plan.numbers.get(id) - 1] : plan.groups[history.length];
+    if (clickMode && group?.some(item => processed.has(item.id))) return;
     if (!group?.length || loadingReplacement) return;
     if (!prepared) {
       const missing = group.map(item => exitFor(item, settings))
@@ -234,7 +268,11 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
     history.push(action);
     if (byButton) sound?.event('button', action.token);
     for (const item of group) processed.add(item.id);
-    const exits = group.map(prepareExit);
+    const center = groupMode ? {
+      x: group.reduce((sum, item) => sum + item.x, 0) / group.length,
+      y: group.reduce((sum, item) => sum + item.y, 0) / group.length
+    } : null;
+    const exits = group.map(item => prepareExit(item, center));
     for (const exit of exits) process(exit, action);
     update();
   }
@@ -269,7 +307,10 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
   stage.addEventListener('click', event => {
     if (event.target.closest('[data-hud-service]')) return;
     sound?.activate();
-    if (objectMode) advance(event.target.closest('[data-piece]')?.dataset.piece);
+    if (clickMode) {
+      const target = groupMode && event.detail ? pickCanvasPiece(stage, event.clientX, event.clientY) : event.target.closest('[data-piece]');
+      advance(target?.dataset.piece);
+    }
     else if (fieldMode || event.target.closest('[data-breath-trigger]')) advance(undefined, !!event.target.closest('[data-breath-trigger]'));
   });
   undoButton.addEventListener('click', () => { undo(); sound?.event('button'); });
@@ -278,7 +319,7 @@ export function startBreathGame(root, game, { back, preview, embedded, gameAudio
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
       event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false])')) return;
     if ((event.code === 'Space' || (fieldMode && event.code === 'Enter' && event.target === stage)) &&
-      !objectMode && !event.target.closest?.('button, a')) {
+      !clickMode && !event.target.closest?.('button, a')) {
       event.preventDefault();
       advance();
     } else if (event.code === 'KeyZ') {

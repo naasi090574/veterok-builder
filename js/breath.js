@@ -1,4 +1,6 @@
-export const breathModes = { button: 'Кнопка «Подуть»', field: 'Нажатие на игровое поле', object: 'Нажатие на объект' };
+import { groupMembers } from './composition-groups.js';
+
+export const breathModes = { button: 'Кнопка «Подуть»', field: 'Нажатие на игровое поле', object: 'Нажатие на отдельный объект', group: 'Нажатие на группу объектов' };
 export const breathOrders = { random: 'Случайными группами', sequence: 'Последовательно', manual: 'Ручная группировка' };
 export const exitEffects = {
   up: 'Улетает вверх', down: 'Улетает вниз', right: 'Улетает вправо', left: 'Улетает влево',
@@ -6,6 +8,8 @@ export const exitEffects = {
   fade: 'Плавно растворяется', shrink: 'Уменьшается', instant: 'Мгновенно исчезает',
   replace: 'Заменяется изображением'
 };
+
+export const radialExit = 'В разные стороны от центра группы';
 
 export const defaultExit = Object.freeze({ kind: 'fade', duration: 0.55, speed: 1, smoothness: 65, asset: null });
 export const defaultBreath = Object.freeze({
@@ -45,10 +49,13 @@ export function makeBreathPlan(game, random = Math.random) {
   if (!items.length) return { groups: [], numbers: new Map(), warnings: ['Добавьте видимые динамические объекты, участвующие в упражнении.'] };
   const max = Math.min(150, Math.max(1, Math.trunc(Number(settings.count)) || 1));
   const warnings = [];
-  if (settings.mode !== 'object' && max > items.length) warnings.push('Выдохов больше, чем объектов. Пустые выдохи пропущены.');
+  if (!['object', 'group'].includes(settings.mode) && max > items.length) warnings.push('Выдохов больше, чем объектов. Пустые выдохи пропущены.');
   let groups;
   if (settings.mode === 'object') groups = items.map(item => [item]);
-  else if (settings.grouping === 'manual') {
+  else if (settings.mode === 'group') {
+    groups = [...groupMembers(items).values()];
+    if (groups.flat().length < items.length) warnings.push('Назначьте номер группы выдоха объектам без группы, чтобы они реагировали на нажатие.');
+  } else if (settings.grouping === 'manual') {
     const unassigned = [];
     const slots = Array.from({ length: Math.min(max, items.length) }, () => []);
     // Extra explicit groups are kept in numerical order, including numbers
@@ -86,9 +93,15 @@ export function makeBreathPlan(game, random = Math.random) {
     });
   }
   const numbers = new Map(groups.flatMap((group, index) => group.map(item => [item.id, index + 1])));
-  if (items.some(item => {
+  if (groups.flat().some(item => {
     const effect = exitFor(item, settings);
     return effect.kind === 'replace' && !effect.asset;
   })) warnings.push('Для некоторых замен не выбрано изображение. Эти объекты будут растворяться.');
   return { groups, numbers, warnings };
+}
+
+export function radialAngle(item, center, aspect, fallback) {
+  const x = (item.x - center.x) * aspect;
+  const y = item.y - center.y;
+  return Math.hypot(x, y) > 1e-8 ? Math.atan2(y, x) : fallback;
 }
