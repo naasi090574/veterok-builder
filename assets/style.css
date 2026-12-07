@@ -427,6 +427,20 @@ html:has(.player-embedded), body.player-embedded { background: transparent; over
 .layer-group { border: 1px solid var(--line); border-radius: 9px; padding: 6px; min-width: 0; }
 .layer-group summary { cursor: pointer; font-weight: 650; color: var(--green); overflow-wrap: anywhere; }
 .layer-group > .button { margin: 6px 0; }
-.group-actions { padding: .65rem .85rem; display: grid; gap: .45rem; border-top: 1px solid var(--line); background: #f0f9f4; }
-.group-actions p, .group-actions small { color: var(--muted); font-size: .85rem; }
-.group-actions input { max-width: 5rem; }
+
+.selection-toolbar { padding: .5rem .85rem; display: grid; gap: .35rem; border-top: 1px solid var(--line); }
+.selection-toolbar .button { min-height: 32px; padding: 5px 9px; font-size: .79rem; }
+.selection-toolbar small { color: var(--muted); font-size: .78rem; }
+.group-extra summary { color: var(--green); cursor: pointer; font-size: .8rem; }
+.layer-row [data-piece] { display: flex; align-items: center; gap: 5px; }
+.layer-thumbnail { width: 20px; height: 20px; object-fit: contain; flex: none; }
+.layer-placeholder { color: var(--green); text-align: center; }
+.canvas-stage .scene { touch-action: none; }
+.composition-frame, .selection-marquee { position: absolute; z-index: 18; border: 1px solid #087c67; pointer-events: none; }
+.selection-marquee { background: #2fb9a52b; z-index: 24; }
+.composition-handle { position: absolute; width: 12px; height: 12px; border: 1px solid #087c67; border-radius: 2px; background: white; pointer-events: auto; }
+.composition-nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.composition-ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.composition-sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.composition-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.composition-rotate { left: calc(50% - 6px); top: -19px; border-radius: 50%; cursor: crosshair; }

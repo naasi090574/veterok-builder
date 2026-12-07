@@ -1,3 +1,4 @@
+import { paintCompositionFrame } from './canvas-selection.js';
 import { groupNumber } from './composition-groups.js';
 import { pieceStyle } from './scene.js';
 import { normalizeRotation, rotationGesture } from './rotation.js';
@@ -5,7 +6,7 @@ import { normalizeRotation, rotationGesture } from './rotation.js';
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const round = value => Math.round(value * 100) / 100;
 
-export function bindManipulation(root, getElements, getSelection, commit, showRotation) {
+export function bindManipulation(root, getElements, getSelection, commit, showRotation, selectionForPiece) {
   let gesture;
   let suppressClick = false;
 
@@ -22,7 +23,7 @@ export function bindManipulation(root, getElements, getSelection, commit, showRo
     const piece = handle ? nodes.get(handle.dataset.rotate) : target;
     if (!piece) return;
     const id = piece.dataset.piece;
-    const selected = getSelection();
+    const selected = selectionForPiece?.(id, event) ?? getSelection();
     const all = getElements();
     const element = all.find(item => item.id === id);
     if (!element || element.locked || !['dynamic', 'static', 'text'].includes(element.type)) return;
@@ -44,8 +45,8 @@ export function bindManipulation(root, getElements, getSelection, commit, showRo
       root.setPointerCapture(event.pointerId);
     }
     gesture = {
-      id, pointer: event.pointerId, bounds, members, element, x, y, rotate, groupMove,
-      corner: event.target.dataset.resize, height: piece.offsetHeight, width: piece.offsetWidth, nodes, handles
+      id, pointer: event.pointerId, bounds, members, element, x, y, rotate, groupMove, selected,
+      corner: event.target.dataset.resize, height: piece.offsetHeight, width: piece.offsetWidth, nodes, handles, stage
     };
   }
 
@@ -83,15 +84,17 @@ export function bindManipulation(root, getElements, getSelection, commit, showRo
         y: groupMove ? item.y + y : round(item.y + y) }));
     }
     paint(gesture.changes, nodes, handles);
+    paintCompositionFrame(gesture.stage);
   }
 
   function finish(event) {
     if (!gesture || event.pointerId !== gesture.pointer) return;
-    const { id, changes, members, nodes, handles, rotate, corner } = gesture;
+    const { id, changes, members, nodes, handles, rotate, corner, selected } = gesture;
     gesture = undefined;
-    if (event.type === 'pointerup' && changes) commit(id, changes, rotate ? 'rotate' : corner ? 'resize' : 'move');
+    if (event.type === 'pointerup' && changes) commit(id, changes, rotate ? 'rotate' : corner ? 'resize' : 'move', selected);
     else {
       paint(members, nodes, handles);
+      paintCompositionFrame(root.querySelector('.canvas-stage .scene'));
       if (rotate) showRotation(members);
     }
   }

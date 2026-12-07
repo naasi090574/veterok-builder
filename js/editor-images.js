@@ -1,6 +1,6 @@
 import { groupLabel, groupMembers, groupNumber } from './composition-groups.js';
 import { escape } from './scene.js';
-import { imageAccept } from './images.js';
+import { imageAccept, imageUrl } from './images.js';
 
 export function objectCategory(type) {
   return type === 'dynamic' || type === 'static';
@@ -59,7 +59,9 @@ function layerRow(element, selected) {
   const id = escape(element.id);
   const name = escape(element.text);
   return `<div class="layer-row">
-    <button type="button" data-piece="${id}" aria-pressed="${selected.has(element.id)}">${name}</button>
+    <button type="button" data-piece="${id}" aria-pressed="${selected.has(element.id)}">
+          ${element.asset && imageUrl(element.asset) ? `<img class="layer-thumbnail" src="${escape(imageUrl(element.asset))}" alt="">` :
+          '<span class="layer-thumbnail layer-placeholder" aria-hidden="true">◈</span>'}<span data-layer-name>${name}</span></button>
     <button class="icon-button" data-layer="rename" data-id="${id}" aria-label="Переименовать: ${name}">Имя</button>
     <button class="icon-button" data-layer="up" data-id="${id}" aria-label="Выше: ${name}" title="Выше">↑</button>
     <button class="icon-button" data-layer="down" data-id="${id}" aria-label="Ниже: ${name}" title="Ниже">↓</button>
