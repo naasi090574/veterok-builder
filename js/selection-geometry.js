@@ -82,6 +82,15 @@ export function paintedBounds(node) {
   return { left, top, right, bottom };
 }
 
+export function mergeBounds(areas) {
+  const boxes = areas.filter(Boolean);
+  if (!boxes.length) return null;
+  return {
+    left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)),
+    top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom))
+  };
+}
+
 export function insideMarquee(area, box) {
   // Subpixel tolerance for the frame's one-pixel border.
   return area && area.left >= box.left - .5 && area.right <= box.right + .5 &&

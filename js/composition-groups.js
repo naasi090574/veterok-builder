@@ -1,3 +1,4 @@
+import { mergeBounds } from './selection-geometry.js';
 import { normalizeRotation } from './rotation.js';
 
 export function groupNumber(item) {
@@ -9,6 +10,18 @@ export function singleMarqueeGroup(elements, ids) {
   const hits = new Set(ids);
   const numbers = new Set(elements.filter(item => hits.has(item.id)).map(groupNumber));
   return numbers.size === 1 ? numbers.values().next().value : null;
+}
+
+export function centeredMarqueeGroup(elements, areas, box) {
+  const centered = [];
+  for (const [number, items] of groupMembers(elements)) {
+    const area = mergeBounds(items.map(item => areas.get(item.id)));
+    if (!area) continue;
+    const x = (area.left + area.right) / 2;
+    const y = (area.top + area.bottom) / 2;
+    if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) centered.push(number);
+  }
+  return centered.length === 1 ? centered[0] : null;
 }
 
 export function groupMembers(elements) {
