@@ -1,4 +1,5 @@
-import { cloneComposition, groupLabel, groupMembers, groupNumber, nextGroup, transformComposition } from './composition-groups.js';
+import { bindCanvasSelection, paintCompositionFrame } from './canvas-selection.js';
+import { cloneComposition, groupLabel, groupMembers, groupNumber, nextGroup } from './composition-groups.js';
 import { openPublicationLinks } from './publication-links.js';
 import { cloud, cloudEnabled } from './cloud-client.js';
 import { cloudStatus, enableProjectSync, observeCloudSync, publishProject, scheduleCloudSync, syncProject } from './cloud-projects.js';
@@ -307,25 +308,35 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     return { items, number: complete ? number : null };
   }
 
-  function groupActions() {
+  function selectionToolbar() {
     const { items, number } = selectedComposition();
-    if (items.length < 2 && !number) return '';
-    const button = (action, text) => `<button type="button" class="button secondary" data-group-action="${action}">${text}</button>`;
-    return `<section class="group-actions" aria-label="Групповые действия">
-      <strong>${number ? escape(groupLabel(game, number)) + ' · № ' + number : 'Выбранные объекты'} · ${items.length}</strong>
-      <p>Потяните за выбранный объект, чтобы переместить композицию.</p>
-      <div class="row">${number ? button('rename', 'Назвать группу') + button('duplicate', 'Дублировать группу') +
-        button('hidden', items.every(item => item.hidden) ? 'Показать группу' : 'Скрыть группу') +
-        button('locked', items.every(item => item.locked) ? 'Открепить группу' : 'Закрепить группу') +
-        button('ungroup', 'Разгруппировать') + button('delete', 'Удалить группу') :
-        button('create', 'Создать группу')}</div>
-      <div class="row"><label>Масштаб композиции, % <input type="number" min="10" max="300" step="any" value="100" data-group-scale></label>
-        ${button('scale', 'Масштабировать композицию')}
-        <label>Поворот композиции, ° <input type="number" min="-360" max="360" step="any" value="15" data-group-angle></label>
-        ${button('rotate', 'Повернуть композицию')}</div>
-      ${number && (!game.breath || game.breath.grouping !== 'manual' || game.breath.mode === 'object') ?
-        `<div class="row">${button('manual', 'Разлетаться по группам')}<small>Один выдох запускает одну группу в режиме ручной группировки.</small></div>` : ''}
+    const button = (action, text, disabled = false, group = false) =>
+      `<button type="button" class="button secondary" ${group ? 'data-group-action' : 'data-action'}="${action}" ${disabled ? 'disabled' : ''}>${text}</button>`;
+    return `<section class="selection-toolbar" aria-label="Действия с выделением">
+      <div class="row">
+        ${button('select-all', 'Выделить всё', !game.elements.some(item => !item.hidden))}
+        ${button('select-none', 'Снять выделение', !items.length)}
+        ${button('create', 'Создать группу', items.length < 2 || number, true)}
+        ${number ? button('duplicate', 'Дублировать', false, true) : button('duplicate', 'Дублировать', !items.length)}
+        ${button('ungroup', 'Разгруппировать', !number, true)}
+        ${button('remove', 'Удалить выделенное', !items.some(item => !item.locked))}
+      </div>
+      <small>${items.length ? `${number ? escape(groupLabel(game, number)) + ' · ' : ''}Выбрано: ${items.length} · Alt + нажатие — один объект` :
+        'Потяните мышью из пустого места, чтобы выделить объекты рамкой.'}</small>
+      ${number ? `<details class="group-extra"><summary>Настройки группы</summary><div class="row">
+        ${button('rename', 'Назвать группу', false, true)}
+        ${button('hidden', items.every(item => item.hidden) ? 'Показать группу' : 'Скрыть группу', false, true)}
+        ${button('locked', items.every(item => item.locked) ? 'Открепить группу' : 'Закрепить группу', false, true)}
+        ${!game.breath || game.breath.grouping !== 'manual' || game.breath.mode === 'object' ?
+          button('manual', 'Разлетаться по группам', false, true) : ''}
+      </div></details>` : ''}
     </section>`;
+  }
+
+  function expandSelection(ids) {
+    const groups = groupMembers(game.elements);
+    const numbers = new Map(game.elements.map(item => [item.id, groupNumber(item)]));
+    return new Set(ids.flatMap(id => (groups.get(numbers.get(id)) ?? [{ id }]).map(item => item.id)));
   }
 
   async function actOnGroup(action) {
@@ -349,21 +360,6 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       }, true, null, action === 'create' ? 'Создание группы' : 'Дублирование группы');
       return;
     }
-    if (action === 'scale' || action === 'rotate') {
-      if (items.some(item => item.locked)) { message('Сначала открепите все объекты композиции.'); return; }
-      const input = root.querySelector(action === 'scale' ? '[data-group-scale]' : '[data-group-angle]');
-      if (!input.reportValidity() || !Number.isFinite(input.valueAsNumber)) return;
-      const [width, height] = formats[game.format] ?? formats['16:9'];
-      const changes = transformComposition(items, {
-        aspect: width / height,
-        ...(action === 'scale' ? { scale: input.valueAsNumber / 100 } : { angle: input.valueAsNumber })
-      });
-      if (!changes) { message('Композиция выходит за пределы поля или допустимых размеров. Уменьшите масштаб или угол.'); return; }
-      const updates = new Map(changes.map(item => [item.id, item]));
-      apply(draft => { draft.elements = draft.elements.map(item => updates.get(item.id) ?? item); },
-        true, null, action === 'scale' ? 'Масштаб композиции' : 'Поворот композиции');
-      return;
-    }
     if (!number) return;
     if (action === 'rename') {
       const name = prompt('Название группы', groupLabel(game, number))?.trim();
@@ -378,16 +374,6 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         if (settings.mode === 'object') settings.mode = 'field';
         settings.count = Math.max(1, groupMembers(draft.elements.filter(isDynamic)).size);
       }, 'Разлёт по группам');
-      return;
-    }
-    if (action === 'delete') {
-      if (items.some(item => item.locked)) { message('Перед удалением открепите группу.'); return; }
-      await protect('Перед удалением группы', `Удалить группу «${groupLabel(game, number)}» и её объекты (${items.length})? Будет создана резервная копия.`,
-        () => apply(draft => {
-          draft.elements = draft.elements.filter(item => !ids.has(item.id));
-          delete draft.breathGroupNames?.[number];
-          selected.clear();
-        }, true, null, 'Удаление группы'));
       return;
     }
     const value = !items.every(item => item[action]);
@@ -408,7 +394,6 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     const operations = (images || group.some(item => item.type === 'text' && !item.locked)) ? `<div class="image-tools">
       ${images ? `<button class="button secondary" data-action="flip-x">Отразить по горизонтали</button>
       <button class="button secondary" data-action="flip-y">Отразить по вертикали</button>` : ''}
-      <button class="button secondary" data-action="duplicate">Дублировать</button>
       <button class="button secondary" data-action="front">На передний план</button>
       <button class="button secondary" data-action="back">На задний план</button>
       ${images && !multiple ? uploadControl('Заменить изображение', 'replace') : ''}
@@ -428,7 +413,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       </div>` : ''}
       ${operations}${!multiple && element.type === 'text' ? textPanel(game, element, textStyleOpen) : ''}</fieldset></div>
       <div class="panel-section"><fieldset class="object-fields" ${canEdit ? '' : 'disabled'}><legend>Поведение</legend>
-      <button class="button danger" data-action="remove">${icon('trash', 16)} ${multiple ? 'Удалить выбранные' : 'Удалить элемент'}</button></fieldset></div>` :
+      ${!multiple ? `<button class="button danger" data-action="remove">${icon('trash', 16)} Удалить элемент</button>` : ''}</fieldset></div>` :
       '<div class="panel-section"><p>Выберите элемент на поле или добавьте его из материалов.</p></div>';
     return `<aside class="editor-panel inspector" aria-label="Настройки элемента">
       <div class="panel-heading"><h2>Настройки элемента</h2><button class="icon-button" data-action="right" aria-label="Свернуть настройки">${icon('panel', 17)}</button></div>${settings}</aside>`;
@@ -454,7 +439,13 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   }
 
   function canvasView() {
-    const overlay = (motionOpen ? areaOverlay(resolveArea(motionForm, game.motionDefaults), drawingArea) : '') +
+    const { items } = selectedComposition();
+    const composition = items.length > 1;
+    const frame = composition ? `<div data-composition-frame class="composition-frame" hidden>
+      ${!drawingArea && !items.some(item => item.locked) ? ['nw', 'ne', 'sw', 'se', 'rotate'].map(handle =>
+        `<span class="composition-handle composition-${handle}" data-composition-handle="${handle}" title="${handle === 'rotate' ? 'Повернуть композицию' : 'Изменить размер композиции'}"></span>`).join('') : ''}
+    </div>` : '';
+    const overlay = frame + (motionOpen ? areaOverlay(resolveArea(motionForm, game.motionDefaults), drawingArea) : '') +
       ['breath', 'restart', 'sound', 'counter', ...(category === 'decor' && decorTab === 'reward' ? ['reward'] : [])]
         .map(key => decorationMarkup(game, key, {
           selected: category === 'decor' && decorTab === key,
@@ -470,7 +461,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         }
       }
     }
-    const markup = scene(game, { editor: true, selected, overlay, breathNumbers });
+    const markup = scene(game, { editor: true, selected, composition, overlay, breathNumbers });
     if (decoration(game, 'counter').mode === 'none') return markup;
     const template = document.createElement('template');
     template.innerHTML = markup;
@@ -577,7 +568,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           <div class="row">${select('Формат', 'format', game.format, Object.fromEntries(Object.keys(formats).map(key => [key, key])), 'data-game')}
           ${drawingArea ? '<button class="button secondary" data-action="draw-motion-area">Готово</button>' : ''}
           ${!right ? '<button class="button secondary" data-action="right">Настройки</button>' : ''}</div></div>
-          ${groupActions()}
+          ${selectionToolbar()}
           <div class="canvas-stage">${canvasView()}</div>
           <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p>${cloudEnabled ? `<p data-cloud-save role="status">${escape(cloudStatus(game.id) || 'Сохранено локально')}</p>` : ''}<p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
           ${category === 'decor' ? decorPanel(game, decorTab) : ''}
@@ -593,6 +584,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
         </section>
         ${right ? inspector(element) : ''}
       </div>`;
+    paintCompositionFrame(root.querySelector('.canvas-stage .scene'));
     for (const field of root.querySelectorAll('input[type=file][data-upload], input[data-breath-upload], input[data-decor-upload], input[data-audio-upload]')) {
       const picker = document.createElement('button');
       picker.type = 'button';
@@ -1025,10 +1017,14 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       return;
     }
     if (piece) {
-      if (multi || event.shiftKey || event.ctrlKey || event.metaKey) {
-        if (selected.has(piece)) selected.delete(piece);
-        else selected.add(piece);
-      } else selected = new Set([piece]);
+      const picked = button.closest('.canvas-stage') && !event.altKey ? expandSelection([piece]) : new Set([piece]);
+      if (!event.altKey && (multi || event.shiftKey || event.ctrlKey || event.metaKey)) {
+        const remove = [...picked].every(id => selected.has(id));
+        for (const id of picked) {
+          if (remove) selected.delete(id);
+          else selected.add(id);
+        }
+      } else selected = picked;
       loadMotionForm();
       render();
     } else if (background) {
@@ -1040,6 +1036,16 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       if (category === 'sound') refreshAudioCatalog();
     } else {
       switch (action) {
+        case 'select-all':
+          selected = expandSelection(game.elements.filter(item => !item.hidden).map(item => item.id));
+          loadMotionForm();
+          render();
+          break;
+        case 'select-none':
+          selected.clear();
+          loadMotionForm();
+          render();
+          break;
         case 'audio-stop': stopAudioPreview(); break;
         case 'audio-reuse': {
           const asset = root.querySelector('[data-audio-reuse]')?.value;
@@ -1371,6 +1377,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       if (field.value && field.checkValidity()) apply(draft => { draft.backdrop.scale = field.valueAsNumber; }, !typing, typing ? field : null, 'Масштаб фона');
       else if (!typing) field.value = game.backdrop.scale ?? 100;
       if (typing) root.querySelector('.canvas-stage').innerHTML = canvasView();
+      paintCompositionFrame(root.querySelector('.canvas-stage .scene'));
     } else if (field.hasAttribute('data-fit')) {
       apply(draft => { draft.backdrop.fit = field.value; }, true, null, 'Режим заполнения фона');
     } else if (field.matches('[data-title]')) {
@@ -1389,9 +1396,10 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           x: 'Положение объектов', y: 'Положение объектов', opacity: 'Прозрачность объектов' })[key] ?? 'Поведение объектов';
         editSelected(item => { item[key] = value; }, false, key === 'text', typing ? field : null, actionLabel);
         root.querySelector('.canvas-stage').innerHTML = canvasView();
+      paintCompositionFrame(root.querySelector('.canvas-stage .scene'));
         const label = [...root.querySelectorAll('.layer-list [data-piece]')].find(button => button.dataset.piece === element.id);
         if (label && key === 'text') {
-          label.textContent = element.text;
+          label.querySelector('[data-layer-name]').textContent = element.text;
           for (const action of label.parentElement.querySelectorAll('[data-layer]')) {
             const prefix = action.getAttribute('aria-label').split(':', 1)[0];
             action.setAttribute('aria-label', `${prefix}: ${element.text}`);
@@ -1445,6 +1453,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       motionOpen = panel.open;
       if (!motionOpen) drawingArea = false;
       root.querySelector('.canvas-stage').innerHTML = canvasView();
+      paintCompositionFrame(root.querySelector('.canvas-stage .scene'));
     }
   }
 
@@ -1478,8 +1487,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     if (frame) Object.assign(frame.style, { left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%` });
   });
   root.addEventListener('toggle', toggle, true);
-  const detachManipulation = bindManipulation(root, () => game?.elements ?? [], () => selected, (id, changes, kind) => {
-    if (!selected.has(id)) selected = new Set([id]);
+  const detachManipulation = bindManipulation(root, () => game?.elements ?? [], () => selected, (id, changes, kind, picked) => {
+    selected = picked ?? new Set([id]);
     const updates = new Map(changes.map(item => [item.id, item]));
     apply(draft => { draft.elements = draft.elements.map(item => updates.get(item.id) ?? item); }, true, null,
       ({ rotate: 'Поворот объектов', resize: 'Размер объектов', move: 'Перемещение объектов' })[kind]);
@@ -1487,6 +1496,24 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     const field = root.querySelector('[data-property=rotation]');
     const item = changes.find(element => element.id === inspectedElement()?.id);
     if (field && item) field.value = item.rotation;
+  }, (id, event) => {
+    if (event.altKey) return new Set([id]);
+    return selected.has(id) ? selected : expandSelection([id]);
+  });
+  const detachSelection = bindCanvasSelection(root, {
+    blocked: () => !game || protecting || drawingArea,
+    composition: () => selectedComposition().items,
+    select(ids, additive) {
+      const next = expandSelection(ids);
+      selected = additive ? new Set([...selected, ...next]) : next;
+      loadMotionForm();
+      render();
+    },
+    commit(changes, mode) {
+      const updates = new Map(changes.map(item => [item.id, item]));
+      apply(draft => { draft.elements = draft.elements.map(item => updates.get(item.id) ?? item); },
+        true, null, mode === 'rotate' ? 'Поворот композиции' : 'Масштаб композиции');
+    }
   });
   function shortcuts(event) {
     if (!game || protecting || dialog?.open || event.altKey || !(event.ctrlKey || event.metaKey)) return;
@@ -1518,6 +1545,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     detachArea();
     root.removeEventListener('toggle', toggle, true);
     detachManipulation();
+    detachSelection();
     for (const [type, handler] of Object.entries(listeners)) root.removeEventListener(type, handler);
   }
   dispose.flush = () => {
