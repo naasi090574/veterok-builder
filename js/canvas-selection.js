@@ -1,4 +1,4 @@
-import { insideMarquee, paintedBounds, pickCanvasPiece } from './selection-geometry.js';
+import { insideMarquee, mergeBounds, paintedBounds, pickCanvasPiece } from './selection-geometry.js';
 import { pieceStyle } from './scene.js';
 import { transformComposition } from './composition-groups.js';
 import { rotationGesture } from './rotation.js';
@@ -19,13 +19,9 @@ function position(node, box, stage) {
 export function paintCompositionFrame(stage) {
   const frame = stage?.querySelector('[data-composition-frame]');
   if (!frame) return;
-  const boxes = [...stage.querySelectorAll('.piece[aria-pressed=true]')].map(node => node.getBoundingClientRect());
-  frame.hidden = !boxes.length;
-  if (!boxes.length) return;
-  position(frame, {
-    left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)),
-    top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom))
-  }, stage.getBoundingClientRect());
+  const box = mergeBounds([...stage.querySelectorAll('.piece[aria-pressed=true]')].map(paintedBounds));
+  frame.hidden = !box;
+  if (box) position(frame, box, stage.getBoundingClientRect());
 }
 
 export function bindCanvasSelection(root, { blocked, composition, clear, select, commit }) {
@@ -109,13 +105,10 @@ export function bindCanvasSelection(root, { blocked, composition, clear, select,
       return;
     }
     const box = bounds(from, point(event));
-    const hits = moved ? [...stage.querySelectorAll('[data-piece]')]
-      .filter(node => {
-        const area = node.getBoundingClientRect();
-        return area.right >= box.left && area.left <= box.right && area.bottom >= box.top &&
-          area.top <= box.bottom && insideMarquee(paintedBounds(node), box);
-      }).map(node => node.dataset.piece) : [];
-    select(hits, additive, individual);
+    const areas = moved ? new Map([...stage.querySelectorAll('[data-piece]')]
+      .map(node => [node.dataset.piece, paintedBounds(node)])) : new Map();
+    const hits = [...areas].filter(([, area]) => insideMarquee(area, box)).map(([id]) => id);
+    select(hits, additive, individual, moved ? box : null, areas);
   }
 
   root.addEventListener('pointerdown', start);

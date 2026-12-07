@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alphaHull, insideMarquee } from '../js/selection-geometry.js';
-import { cloneComposition, singleMarqueeGroup } from '../js/composition-groups.js';
+import { centeredMarqueeGroup, cloneComposition, singleMarqueeGroup } from '../js/composition-groups.js';
 
 test('transparent PNG margins are excluded and faint pixels still count', () => {
   const rgba = new Uint8ClampedArray(8 * 8 * 4);
@@ -32,4 +32,18 @@ test('a marquee can expand only when every hit belongs to one group', () => {
   assert.equal(singleMarqueeGroup(pieces, ['a', 'c']), null);
   assert.equal(singleMarqueeGroup(pieces, ['a', 'stem']), null);
   assert.equal(singleMarqueeGroup(pieces, []), null);
+});
+
+test('one visible group center wins over a nearby fringe and decorative objects', () => {
+  const box = { left: 18, right: 52, top: 10, bottom: 40 };
+  const elements = [{ id: 'fringe', breathGroup: 1 }, { id: 'neighbor', breathGroup: 1 },
+    { id: 'target', breathGroup: 2 }, { id: 'hidden', breathGroup: 2 }, { id: 'stem' }];
+  const areas = new Map([
+    ['fringe', { left: 19, right: 23, top: 22, bottom: 27 }],
+    ['neighbor', { left: 0, right: 8, top: 16, bottom: 33 }],
+    ['target', { left: 26, right: 54, top: 7, bottom: 43 }],
+    ['stem', { left: 29, right: 34, top: 20, bottom: 36 }]
+  ]);
+  assert.equal(centeredMarqueeGroup(elements, areas, box), 2);
+  assert.equal(centeredMarqueeGroup(elements, areas, { ...box, left: 0 }), null);
 });
