@@ -53,12 +53,13 @@ export function bindCanvasSelection(root, { blocked, composition, clear, select,
     const frame = handle ? null : Object.assign(document.createElement('span'), { className: 'selection-marquee' });
     if (frame) { frame.hidden = true; stage.append(frame); }
     const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    const individual = event.altKey;
     if (frame && !additive) {
       clear();
       for (const node of stage.querySelectorAll('.piece[aria-pressed=true]')) node.setAttribute('aria-pressed', 'false');
       stage.classList.add('marquee-replacing');
     }
-    drag = { stage, rect, from, items, center, frame, mode, rotate, additive, pointer: event.pointerId };
+    drag = { stage, rect, from, items, center, frame, mode, rotate, additive, individual, pointer: event.pointerId };
     stage.setPointerCapture(event.pointerId);
     event.preventDefault();
   }
@@ -95,7 +96,7 @@ export function bindCanvasSelection(root, { blocked, composition, clear, select,
 
   function finish(event) {
     if (event.pointerId !== drag?.pointer) return;
-    const { stage, frame, from, moved, mode, items, changes, additive } = drag;
+    const { stage, frame, from, moved, mode, items, changes, additive, individual } = drag;
     drag = null;
     frame?.remove();
     if (event.type !== 'pointerup') {
@@ -114,7 +115,7 @@ export function bindCanvasSelection(root, { blocked, composition, clear, select,
         return area.right >= box.left && area.left <= box.right && area.bottom >= box.top &&
           area.top <= box.bottom && insideMarquee(paintedBounds(node), box);
       }).map(node => node.dataset.piece) : [];
-    select(hits, additive);
+    select(hits, additive, individual);
   }
 
   root.addEventListener('pointerdown', start);
