@@ -1,3 +1,4 @@
+import { groupLabel, groupMembers, groupNumber } from './composition-groups.js';
 import { escape } from './scene.js';
 import { imageAccept } from './images.js';
 
@@ -31,21 +32,38 @@ export function imageOptions(category, backdrop) {
   </div>`;
 }
 
-export function layers(elements, selected, multi) {
+export function layers(game, selected, multi, openGroups) {
+  const { elements } = game;
   if (!elements.length) return '';
-  return `<div class="panel-section"><h3>Слои</h3>
+  const groups = groupMembers(elements);
+  const rendered = new Set();
+  return `<div class="panel-section"><h3>Слои и группы</h3>
     <label class="multi-select"><input type="checkbox" data-multi ${multi ? 'checked' : ''}> Выбирать несколько</label>
     <p>Также можно выбирать с Shift или Ctrl.</p>
     <div class="layer-list library-options">${[...elements].reverse().map(element => {
-      const id = escape(element.id);
-      const name = escape(element.text);
-      return `<div class="layer-row">
-        <button type="button" data-piece="${id}" aria-pressed="${selected.has(element.id)}">${name}</button>
-        <button class="icon-button" data-layer="rename" data-id="${id}" aria-label="Переименовать: ${name}">Имя</button>
-        <button class="icon-button" data-layer="up" data-id="${id}" aria-label="Выше: ${name}" title="Выше">↑</button>
-        <button class="icon-button" data-layer="down" data-id="${id}" aria-label="Ниже: ${name}" title="Ниже">↓</button>
-        <button class="icon-button" data-layer="hidden" data-id="${id}" aria-pressed="${!!element.hidden}" aria-label="Скрыть: ${name}">${element.hidden ? 'Показать' : 'Скрыть'}</button>
-        <button class="icon-button" data-layer="locked" data-id="${id}" aria-pressed="${!!element.locked}" aria-label="Закрепить: ${name}">${element.locked ? 'Открепить' : 'Закрепить'}</button>
-      </div>`;
+      const number = groupNumber(element);
+      if (!number) return layerRow(element, selected);
+      if (rendered.has(number)) return '';
+      rendered.add(number);
+      const members = groups.get(number);
+      const label = escape(groupLabel(game, number));
+      return `<div class="layer-group">
+        <button type="button" class="button secondary" data-select-group="${number}" aria-pressed="${members.every(item => selected.has(item.id))}">Выделить ${label}</button>
+        <details data-group-details="${number}" ${openGroups.has(number) ? 'open' : ''}><summary>№ ${number} · Объекты (${members.length})</summary>
+        ${[...members].reverse().map(item => layerRow(item, selected)).join('')}
+      </details></div>`;
     }).join('')}</div></div>`;
+}
+
+function layerRow(element, selected) {
+  const id = escape(element.id);
+  const name = escape(element.text);
+  return `<div class="layer-row">
+    <button type="button" data-piece="${id}" aria-pressed="${selected.has(element.id)}">${name}</button>
+    <button class="icon-button" data-layer="rename" data-id="${id}" aria-label="Переименовать: ${name}">Имя</button>
+    <button class="icon-button" data-layer="up" data-id="${id}" aria-label="Выше: ${name}" title="Выше">↑</button>
+    <button class="icon-button" data-layer="down" data-id="${id}" aria-label="Ниже: ${name}" title="Ниже">↓</button>
+    <button class="icon-button" data-layer="hidden" data-id="${id}" aria-pressed="${!!element.hidden}" aria-label="Скрыть: ${name}">${element.hidden ? 'Показать' : 'Скрыть'}</button>
+    <button class="icon-button" data-layer="locked" data-id="${id}" aria-pressed="${!!element.locked}" aria-label="Закрепить: ${name}">${element.locked ? 'Открепить' : 'Закрепить'}</button>
+  </div>`;
 }

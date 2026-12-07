@@ -1,3 +1,4 @@
+import { cloneComposition, groupLabel, groupMembers, groupNumber, nextGroup, transformComposition } from './composition-groups.js';
 import { openPublicationLinks } from './publication-links.js';
 import { cloud, cloudEnabled } from './cloud-client.js';
 import { cloudStatus, enableProjectSync, observeCloudSync, publishProject, scheduleCloudSync, syncProject } from './cloud-projects.js';
@@ -17,7 +18,7 @@ import { historyPanel } from './history-panel.js';
 import { breathSettings, orderedBreath } from './breath.js';
 import { breathPanel, editorBreathPlan } from './breath-panel.js';
 import { inheritedMotion, isDynamic, makeCopies, motionDefaults, populationDefaults, positionIn, resolveArea } from './dynamics.js';
-import { areaOverlay, motionPanel, populationPanel } from './dynamics-panel.js';
+import { areaOverlay, motionPanel, populationPanel, scalePanel } from './dynamics-panel.js';
 import { bindMotionArea } from './motion-area.js';
 import { normalizeRotation } from './rotation.js';
 import { createAutosave } from './autosave.js';
@@ -84,6 +85,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   let population = { ...populationDefaults };
   let motionForm = structuredClone(motionDefaults);
   let populationOpen = false;
+  const openGroups = new Set();
   let motionOpen = false;
   let drawingArea = false;
 
@@ -293,8 +295,109 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       ${category === 'breath' ? breathPanel(game, selected) : category === 'decor' ? '' : `<div class="panel-section"><h3>${categories[category].label}</h3><div class="library-options">${options}</div>
         ${category === 'sound' ? '<p>Загрузка, прослушивание и назначение звуков находятся в разделе «Звуки» под игровым полем.</p>' : ''}
         ${imageOptions(category, game.backdrop)}</div>`}
-      ${layers(game.elements, selected, multi)}
+      ${layers(game, selected, multi, openGroups)}
     </aside>`;
+  }
+
+  function selectedComposition() {
+    const items = game.elements.filter(item => selected.has(item.id));
+    const number = items.length ? groupNumber(items[0]) : null;
+    const complete = number && game.elements.filter(item => groupNumber(item) === number).length === items.length &&
+      items.every(item => groupNumber(item) === number);
+    return { items, number: complete ? number : null };
+  }
+
+  function groupActions() {
+    const { items, number } = selectedComposition();
+    if (items.length < 2 && !number) return '';
+    const button = (action, text) => `<button type="button" class="button secondary" data-group-action="${action}">${text}</button>`;
+    return `<section class="group-actions" aria-label="Групповые действия">
+      <strong>${number ? escape(groupLabel(game, number)) + ' · № ' + number : 'Выбранные объекты'} · ${items.length}</strong>
+      <p>Потяните за выбранный объект, чтобы переместить композицию.</p>
+      <div class="row">${number ? button('rename', 'Назвать группу') + button('duplicate', 'Дублировать группу') +
+        button('hidden', items.every(item => item.hidden) ? 'Показать группу' : 'Скрыть группу') +
+        button('locked', items.every(item => item.locked) ? 'Открепить группу' : 'Закрепить группу') +
+        button('ungroup', 'Разгруппировать') + button('delete', 'Удалить группу') :
+        button('create', 'Создать группу')}</div>
+      <div class="row"><label>Масштаб композиции, % <input type="number" min="10" max="300" step="any" value="100" data-group-scale></label>
+        ${button('scale', 'Масштабировать композицию')}
+        <label>Поворот композиции, ° <input type="number" min="-360" max="360" step="any" value="15" data-group-angle></label>
+        ${button('rotate', 'Повернуть композицию')}</div>
+      ${number && (!game.breath || game.breath.grouping !== 'manual' || game.breath.mode === 'object') ?
+        `<div class="row">${button('manual', 'Разлетаться по группам')}<small>Один выдох запускает одну группу в режиме ручной группировки.</small></div>` : ''}
+    </section>`;
+  }
+
+  async function actOnGroup(action) {
+    const { items, number } = selectedComposition();
+    if (items.length < 2 && !number) return;
+    const ids = new Set(items.map(item => item.id));
+    const message = value => { status = value; render(); };
+    if (action === 'create' || action === 'duplicate') {
+      const free = nextGroup(game.elements);
+      if (!free) { message('Все 150 номеров групп заняты.'); return; }
+      openGroups.add(free);
+      apply(draft => {
+        if (draft.breathGroupNames) delete draft.breathGroupNames[free];
+        if (action === 'create') {
+          for (const item of draft.elements) if (ids.has(item.id)) item.breathGroup = free;
+        } else {
+          const copies = cloneComposition(items, free);
+          draft.elements.push(...copies);
+          selected = new Set(copies.map(item => item.id));
+        }
+      }, true, null, action === 'create' ? 'Создание группы' : 'Дублирование группы');
+      return;
+    }
+    if (action === 'scale' || action === 'rotate') {
+      if (items.some(item => item.locked)) { message('Сначала открепите все объекты композиции.'); return; }
+      const input = root.querySelector(action === 'scale' ? '[data-group-scale]' : '[data-group-angle]');
+      if (!input.reportValidity() || !Number.isFinite(input.valueAsNumber)) return;
+      const [width, height] = formats[game.format] ?? formats['16:9'];
+      const changes = transformComposition(items, {
+        aspect: width / height,
+        ...(action === 'scale' ? { scale: input.valueAsNumber / 100 } : { angle: input.valueAsNumber })
+      });
+      if (!changes) { message('Композиция выходит за пределы поля или допустимых размеров. Уменьшите масштаб или угол.'); return; }
+      const updates = new Map(changes.map(item => [item.id, item]));
+      apply(draft => { draft.elements = draft.elements.map(item => updates.get(item.id) ?? item); },
+        true, null, action === 'scale' ? 'Масштаб композиции' : 'Поворот композиции');
+      return;
+    }
+    if (!number) return;
+    if (action === 'rename') {
+      const name = prompt('Название группы', groupLabel(game, number))?.trim();
+      if (name) apply(draft => {
+        draft.breathGroupNames = { ...draft.breathGroupNames, [number]: name.slice(0, 100) };
+      }, true, null, 'Название группы');
+      return;
+    }
+    if (action === 'manual') {
+      changeBreath((draft, settings) => {
+        settings.grouping = 'manual';
+        if (settings.mode === 'object') settings.mode = 'field';
+        settings.count = Math.max(1, groupMembers(draft.elements.filter(isDynamic)).size);
+      }, 'Разлёт по группам');
+      return;
+    }
+    if (action === 'delete') {
+      if (items.some(item => item.locked)) { message('Перед удалением открепите группу.'); return; }
+      await protect('Перед удалением группы', `Удалить группу «${groupLabel(game, number)}» и её объекты (${items.length})? Будет создана резервная копия.`,
+        () => apply(draft => {
+          draft.elements = draft.elements.filter(item => !ids.has(item.id));
+          delete draft.breathGroupNames?.[number];
+          selected.clear();
+        }, true, null, 'Удаление группы'));
+      return;
+    }
+    const value = !items.every(item => item[action]);
+    apply(draft => {
+      for (const item of draft.elements) if (ids.has(item.id)) {
+        if (action === 'ungroup') delete item.breathGroup;
+        else if (action === 'hidden' || action === 'locked') item[action] = value;
+      }
+      if (action === 'ungroup') delete draft.breathGroupNames?.[number];
+    }, true, null, ({ hidden: 'Видимость группы', locked: 'Закрепление группы', ungroup: 'Разгруппирование' })[action]);
   }
 
   function inspector(element) {
@@ -474,6 +577,7 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           <div class="row">${select('Формат', 'format', game.format, Object.fromEntries(Object.keys(formats).map(key => [key, key])), 'data-game')}
           ${drawingArea ? '<button class="button secondary" data-action="draw-motion-area">Готово</button>' : ''}
           ${!right ? '<button class="button secondary" data-action="right">Настройки</button>' : ''}</div></div>
+          ${groupActions()}
           <div class="canvas-stage">${canvasView()}</div>
           <div class="canvas-foot"><div><p role="status" data-save-status>${escape(autosave.state)}</p>${cloudEnabled ? `<p data-cloud-save role="status">${escape(cloudStatus(game.id) || 'Сохранено локально')}</p>` : ''}<p data-editor-status aria-live="polite">${escape(status)}</p></div><button class="button secondary" data-action="preview">${icon('play', 16)} Предпросмотр</button></div>
           ${category === 'decor' ? decorPanel(game, decorTab) : ''}
@@ -483,7 +587,8 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
             <div class="dynamics-content"><div data-weight-details aria-live="polite"></div>
             <button type="button" class="button secondary" data-action="optimize-game">Оптимизировать материалы игры</button></div>
           </details>
-          ${populationPanel(game, population, populationOpen, dynamicScale)}
+          ${scalePanel(dynamicScale)}
+          ${populationPanel(game, population, populationOpen)}
           ${motionPanel(motionForm, motionOpen, drawingArea, game.elements.some(item => selected.has(item.id) && isDynamic(item)))}
         </section>
         ${right ? inspector(element) : ''}
@@ -859,6 +964,15 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       }
       return;
     }
+    if (button.dataset.selectGroup) {
+      const number = Number(button.dataset.selectGroup);
+      selected = new Set((groupMembers(game.elements).get(number) ?? []).map(item => item.id));
+      openGroups.add(number);
+      loadMotionForm();
+      render();
+      return;
+    }
+    if (button.dataset.groupAction) { await actOnGroup(button.dataset.groupAction); return; }
     if (button.dataset.decorTab) { decorTab = button.dataset.decorTab; render(); return; }
     if (button.dataset.decorRemove) {
       changeDecor(button.closest('[data-decor-scope]').dataset.decorScope, { [button.dataset.decorRemove]: null }, 'Удаление оформления');
@@ -1320,6 +1434,11 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
     if (panel.dataset.audioSection) {
       if (panel.open) audioOpen.add(panel.dataset.audioSection);
       else audioOpen.delete(panel.dataset.audioSection);
+    }
+    if (panel.dataset.groupDetails) {
+      const number = Number(panel.dataset.groupDetails);
+      if (panel.open) openGroups.add(number);
+      else openGroups.delete(number);
     }
     if (panel.dataset.dynamicsPanel === 'population') populationOpen = panel.open;
     if (panel.dataset.dynamicsPanel === 'motion' && motionOpen !== panel.open) {

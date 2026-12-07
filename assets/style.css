@@ -423,3 +423,10 @@ html:has(.player-embedded), body.player-embedded { background: transparent; over
 
 .library-publication-actions { flex-basis: 100%; }
 [data-card-cloud] { color: var(--muted); font-size: .75rem; }
+
+.layer-group { border: 1px solid var(--line); border-radius: 9px; padding: 6px; min-width: 0; }
+.layer-group summary { cursor: pointer; font-weight: 650; color: var(--green); overflow-wrap: anywhere; }
+.layer-group > .button { margin: 6px 0; }
+.group-actions { padding: .65rem .85rem; display: grid; gap: .45rem; border-top: 1px solid var(--line); background: #f0f9f4; }
+.group-actions p, .group-actions small { color: var(--muted); font-size: .85rem; }
+.group-actions input { max-width: 5rem; }

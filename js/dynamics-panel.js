@@ -15,7 +15,16 @@ function number(label, field, key, value, min, max) {
   return `<label>${label}<input type="number" data-${field}="${key}" value="${Number(value)}" min="${min}" max="${max}"></label>`;
 }
 
-export function populationPanel(game, config, open, scale) {
+export function scalePanel(scale) {
+  return `<section class="dynamics-section dynamics-content"><h3>Масштаб объектов</h3>
+        <label><span data-scale-label>${scale}%</span><input type="range" min="10" max="200" value="${scale}" aria-label="Общий масштаб объектов" data-dynamic-scale></label>
+        <div class="row"><button class="button secondary" data-action="scale-all">Масштабировать все</button>
+        <button class="button secondary" data-action="scale-selected">Масштабировать выделенные</button></div>
+        <p>Размеры меняются пропорционально. Закреплённые объекты сохраняют размер.</p>
+      </section>`;
+}
+
+export function populationPanel(game, config, open) {
   const moving = game.elements.filter(isDynamic);
   // One representative per uploaded asset, including the built-in dynamic object.
   const sources = new Map();
@@ -24,9 +33,9 @@ export function populationPanel(game, config, open, scale) {
     if (!sources.has(key) || config.sources.includes(item.id)) sources.set(key, item);
   }
   return `<details class="dynamics-section" data-dynamics-panel="population" ${open ? 'open' : ''}>
-    <summary>Количество и размещение</summary>
+    <summary>Автоматическое размножение и размещение</summary>
     <div class="dynamics-content">
-      <p>На поле: ${moving.length}. Копии можно редактировать по отдельности.</p>
+      <p>На поле: ${moving.length}. Выберите исходные изображения и количество. «Перемешать» меняет расположение, а «Применить размеры и углы» меняет размеры и поворот без перемещения.</p>
       <div class="dynamics-grid">
         ${number('Всего объектов', 'population', 'count', config.count, 0, 150)}
         ${select('Распределение изображений', 'population', 'distribution', { even: 'Равномерное', random: 'Случайное' }, config.distribution)}
@@ -34,12 +43,6 @@ export function populationPanel(game, config, open, scale) {
         ${number('Разброс размеров, %', 'population', 'spread', config.spread, 0, 90)}
       </div>
       <label class="dynamics-check"><input type="checkbox" data-population="randomAngle" ${config.randomAngle ? 'checked' : ''}> Случайный начальный угол</label>
-      <fieldset><legend>Общий масштаб объектов</legend>
-        <label><span data-scale-label>${scale}%</span><input type="range" min="10" max="200" value="${scale}" aria-label="Общий масштаб объектов" data-dynamic-scale></label>
-        <div class="row"><button class="button secondary" data-action="scale-all">Масштабировать все</button>
-        <button class="button secondary" data-action="scale-selected">Масштабировать выделенные</button></div>
-        <p>Размеры меняются пропорционально. Закреплённые объекты сохраняют размер.</p>
-      </fieldset>
       <fieldset><legend>Изображения для размножения</legend>
         ${[...sources.values()].map(item => `<label class="dynamics-check">
           <input type="checkbox" data-source="${escape(item.id)}" ${config.sources.includes(item.id) ? 'checked' : ''}>
