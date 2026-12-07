@@ -1,3 +1,4 @@
+import { insideMarquee, paintedBounds, pickCanvasPiece } from './selection-geometry.js';
 import { pieceStyle } from './scene.js';
 import { transformComposition } from './composition-groups.js';
 import { rotationGesture } from './rotation.js';
@@ -27,7 +28,7 @@ export function paintCompositionFrame(stage) {
   }, stage.getBoundingClientRect());
 }
 
-export function bindCanvasSelection(root, { blocked, composition, select, commit }) {
+export function bindCanvasSelection(root, { blocked, composition, clear, select, commit }) {
   let drag;
   const repaint = () => paintCompositionFrame(root.querySelector('.canvas-stage .scene'));
   const resizeObserver = new ResizeObserver(repaint);
@@ -38,7 +39,8 @@ export function bindCanvasSelection(root, { blocked, composition, select, commit
     const stage = event.target.closest('.canvas-stage .scene');
     if (!stage) return;
     const handle = event.target.closest('[data-composition-handle]');
-    if (!handle && event.target.closest('[data-piece], [data-decoration], [data-rotate], [data-resize]')) return;
+    if (!handle && (event.target.closest('[data-decoration], [data-rotate], [data-resize]') ||
+      pickCanvasPiece(stage, event.clientX, event.clientY))) return;
     const rect = stage.getBoundingClientRect(), from = point(event);
     const items = handle && composition();
     if (handle && (!items.length || items.some(item => item.locked))) return;
@@ -50,7 +52,13 @@ export function bindCanvasSelection(root, { blocked, composition, select, commit
     const rotate = mode === 'rotate' ? rotationGesture(center, from) : null;
     const frame = handle ? null : Object.assign(document.createElement('span'), { className: 'selection-marquee' });
     if (frame) { frame.hidden = true; stage.append(frame); }
-    drag = { stage, rect, from, items, center, frame, mode, rotate, pointer: event.pointerId };
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    if (frame && !additive) {
+      clear();
+      for (const node of stage.querySelectorAll('.piece[aria-pressed=true]')) node.setAttribute('aria-pressed', 'false');
+      stage.classList.add('marquee-replacing');
+    }
+    drag = { stage, rect, from, items, center, frame, mode, rotate, additive, pointer: event.pointerId };
     stage.setPointerCapture(event.pointerId);
     event.preventDefault();
   }
@@ -87,20 +95,26 @@ export function bindCanvasSelection(root, { blocked, composition, select, commit
 
   function finish(event) {
     if (event.pointerId !== drag?.pointer) return;
-    const { stage, frame, from, moved, mode, items, changes } = drag;
+    const { stage, frame, from, moved, mode, items, changes, additive } = drag;
     drag = null;
     frame?.remove();
-    if (event.type !== 'pointerup') { if (items) paint(stage, items); return; }
+    if (event.type !== 'pointerup') {
+      if (items) paint(stage, items);
+      else if (!additive) select([], false);
+      return;
+    }
     if (!frame) {
       if (changes) commit(changes, mode);
       return;
     }
     const box = bounds(from, point(event));
-    const hits = moved ? [...stage.querySelectorAll('[data-piece]')].filter(node => {
-      const area = node.getBoundingClientRect();
-      return area.right >= box.left && area.left <= box.right && area.bottom >= box.top && area.top <= box.bottom;
-    }).map(node => node.dataset.piece) : [];
-    select(hits, event.shiftKey || event.ctrlKey || event.metaKey);
+    const hits = moved ? [...stage.querySelectorAll('[data-piece]')]
+      .filter(node => {
+        const area = node.getBoundingClientRect();
+        return area.right >= box.left && area.left <= box.right && area.bottom >= box.top &&
+          area.top <= box.bottom && insideMarquee(paintedBounds(node), box);
+      }).map(node => node.dataset.piece) : [];
+    select(hits, additive);
   }
 
   root.addEventListener('pointerdown', start);

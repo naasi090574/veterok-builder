@@ -1,3 +1,4 @@
+import { pickCanvasPiece } from './selection-geometry.js';
 import { paintCompositionFrame } from './canvas-selection.js';
 import { groupNumber } from './composition-groups.js';
 import { pieceStyle } from './scene.js';
@@ -20,7 +21,8 @@ export function bindManipulation(root, getElements, getSelection, commit, showRo
     const stage = target.closest('.scene');
     const nodes = new Map([...stage.querySelectorAll('[data-piece]')].map(node => [node.dataset.piece, node]));
     const handles = new Map([...stage.querySelectorAll('[data-rotate]')].map(node => [node.dataset.rotate, node]));
-    const piece = handle ? nodes.get(handle.dataset.rotate) : target;
+    const piece = handle ? nodes.get(handle.dataset.rotate) :
+      event.target.closest('[data-resize]') ? target : pickCanvasPiece(stage, event.clientX, event.clientY);
     if (!piece) return;
     const id = piece.dataset.piece;
     const selected = selectionForPiece?.(id, event) ?? getSelection();

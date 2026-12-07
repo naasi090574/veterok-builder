@@ -444,3 +444,5 @@ html:has(.player-embedded), body.player-embedded { background: transparent; over
 .composition-sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
 .composition-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .composition-rotate { left: calc(50% - 6px); top: -19px; border-radius: 50%; cursor: crosshair; }
+.marquee-replacing .composition-frame, .marquee-replacing .resize-handle, .marquee-replacing .rotate-handle { visibility: hidden; }
+.marquee-replacing .piece.is-selected { outline: none; }

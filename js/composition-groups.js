@@ -32,7 +32,12 @@ export function cloneComposition(items, number, createId = () => crypto.randomUU
     return Math.max(...coords) <= 97 ? 3 : Math.min(...coords) >= 3 ? -3 : 0;
   };
   const x = offset('x'), y = offset('y');
-  return items.map(item => ({ ...structuredClone(item), id: createId(), breathGroup: number, x: item.x + x, y: item.y + y }));
+  return items.map(item => {
+    const copy = { ...structuredClone(item), id: createId(), x: item.x + x, y: item.y + y };
+    if (number) copy.breathGroup = number;
+    else delete copy.breathGroup;
+    return copy;
+  });
 }
 
 export function transformComposition(items, { scale = 1, angle = 0, aspect = 1 } = {}) {

@@ -1,3 +1,4 @@
+import { pickCanvasPiece } from './selection-geometry.js';
 import { bindCanvasSelection, paintCompositionFrame } from './canvas-selection.js';
 import { cloneComposition, groupLabel, groupMembers, groupNumber, nextGroup } from './composition-groups.js';
 import { openPublicationLinks } from './publication-links.js';
@@ -1017,12 +1018,16 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
       return;
     }
     if (piece) {
-      const picked = button.closest('.canvas-stage') && !event.altKey ? expandSelection([piece]) : new Set([piece]);
-      if (!event.altKey && (multi || event.shiftKey || event.ctrlKey || event.metaKey)) {
+      const stage = button.closest('.canvas-stage .scene');
+      const target = stage && event.detail ? pickCanvasPiece(stage, event.clientX, event.clientY) : button;
+      if (!target) return;
+      const id = target.dataset.piece;
+      const picked = stage && !event.altKey ? expandSelection([id]) : new Set([id]);
+      if (!event.altKey && ((multi && picked.size === 1) || event.shiftKey || event.ctrlKey || event.metaKey)) {
         const remove = [...picked].every(id => selected.has(id));
-        for (const id of picked) {
-          if (remove) selected.delete(id);
-          else selected.add(id);
+        for (const member of picked) {
+          if (remove) selected.delete(member);
+          else selected.add(member);
         }
       } else selected = picked;
       loadMotionForm();
@@ -1155,8 +1160,9 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
           break;
         case 'duplicate':
           apply(draft => {
-            const copies = draft.elements.filter(item => selected.has(item.id) && !item.locked).map(item =>
-              ({ ...item, id: crypto.randomUUID(), x: Math.min(100, item.x + 3), y: Math.min(100, item.y + 3) }));
+            const items = draft.elements.filter(item => selected.has(item.id) && !item.locked);
+            if (!items.length) return;
+            const copies = cloneComposition(items);
             selected = new Set(copies.map(item => item.id));
             draft.elements.push(...copies);
           }, true, null, 'Дублирование объектов');
@@ -1503,9 +1509,9 @@ export function mountEditor(root, routeId, { createNew = false } = {}) {
   const detachSelection = bindCanvasSelection(root, {
     blocked: () => !game || protecting || drawingArea,
     composition: () => selectedComposition().items,
+    clear() { selected.clear(); },
     select(ids, additive) {
-      const next = expandSelection(ids);
-      selected = additive ? new Set([...selected, ...next]) : next;
+      selected = new Set(additive ? [...selected, ...ids] : ids);
       loadMotionForm();
       render();
     },
