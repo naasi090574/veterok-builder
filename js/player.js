@@ -1,6 +1,8 @@
+import { breathSettings } from './breath.js';
 import { decoration, decorationMarkup, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
 import { watchPlayerVisibility } from './player-visibility.js';
 import { loadPlayerStart, loadPlayerLater } from './player-assets.js';
+import { imageUrl, prepareImageIds } from './images.js';
 import { animateMotion } from './motion.js';
 import { demoGame } from './model.js';
 import { games, getPreview, readLocal } from './storage.js';
@@ -17,23 +19,71 @@ const embedded = window.top !== window || params.has('embed');
 if (embedded) document.body.classList.add('player-embedded');
 let game;
 
-function publicError(message) {
-  root.innerHTML = `<div class="content" role="status"><h1>Игра недоступна</h1><p>${message}</p>
-    <button class="button secondary" type="button" data-retry-game>Повторить загрузку</button></div>`;
-  root.querySelector('[data-retry-game]').addEventListener('click', () => location.reload());
+function publicLoading(snapshot) {
+  const title = snapshot?.title;
+  const settings = snapshot?.breath && breathSettings(snapshot);
+  if (!root.querySelector('[data-loading-status]') || (snapshot && !root.querySelector('.scene'))) {
+    root.innerHTML = `${!embedded && title ? `<div class="player-head"><a class="button secondary" href="${back}">На главную</a></div>
+      <h1>${escape(title)}</h1>` : ''}
+      <div class="player-scene player-loading">
+        ${snapshot ? scene({ ...snapshot, elements: [] }) : ''}
+        <div class="player-loading-status" data-loading-status role="status"></div>
+      </div>
+      ${embedded && settings ? `<div class="player-controls player-loading-controls" aria-hidden="true">
+        ${settings.counter && !snapshot.decor?.counter ? '<p>Выдохи</p>' : ''}
+        ${settings.undo ? '<button class="button secondary" disabled>Отменить выдох</button>' : ''}
+      </div>` : ''}`;
+  }
+  const status = root.querySelector('[data-loading-status]');
+  status.innerHTML = '<span class="player-loading-spinner" aria-hidden="true"></span><span class="sr-only">Подготовка игры</span>';
+  return status;
 }
 
+function publicError(status, message, retry) {
+  status.innerHTML = `<div class="player-loading-card"><p>${message}</p>
+    <button class="button secondary" type="button">Повторить загрузку</button></div>`;
+  status.querySelector('button').addEventListener('click', retry, { once: true });
+}
+
+let publicRelease;
+let loadingAttempt = 0;
+
 async function startPlayer() {
-  let remote;
+  const attempt = ++loadingAttempt;
+  let remote, status, timer;
   if (publicId) {
-    root.innerHTML = '<div class="content" role="status">Загрузка игры…</div>';
+    status = publicLoading(publicRelease?.game);
+    const slow = () => setTimeout(() => {
+      publicError(status, 'Загрузка занимает больше времени.', startPlayer);
+    }, 12000);
+    timer = slow();
     try {
-      const { loadPublicGame } = await import('./cloud-player.js');
-      remote = await loadPublicGame(publicId);
+      if (!publicRelease) {
+        const { loadPublicGame } = await import('./cloud-player.js');
+        const release = await loadPublicGame(publicId);
+        if (attempt !== loadingAttempt) return;
+        publicRelease = release;
+      }
+      remote = publicRelease;
+      clearTimeout(timer);
+      status = publicLoading(remote.game);
+      timer = slow();
+      const background = remote.game.backdrop;
+      if (background?.kind === 'image' && background.asset) {
+        const image = root.querySelector('.player-loading .scene-background');
+        prepareImageIds([background.asset]).then(() => {
+          const url = imageUrl(background.asset);
+          if (url && image && image.getAttribute('src') !== url) image.src = url;
+        }).catch(() => {});
+      }
     } catch (error) {
-      publicError(error.unavailable ? 'Проверьте ссылку. Возможно, публикация снята.' :
-        'Не удалось получить игру. Проверьте подключение к интернету и попробуйте снова.');
+      if (attempt === loadingAttempt) {
+        publicError(status, error.unavailable ? 'Проверьте ссылку. Возможно, публикация снята.' :
+          'Не удалось получить игру.', startPlayer);
+      }
       return;
+    } finally {
+      if (!remote) clearTimeout(timer);
     }
   }
   game = publicId ? remote.game : preview ? previewGame : id ? await games.get(id) : demoGame();
@@ -47,12 +97,15 @@ async function startPlayer() {
       game.audio || game.decor?.sound ? import('./game-audio.js') : null,
       publicId ? loadPlayerStart(game) : loadPlayerStart(game).catch(() => {})
     ]);
+    if (attempt !== loadingAttempt) return;
     if (implementation) implementation.startBreathGame(root, game, { back, preview, embedded, gameAudio: audio?.gameAudio, readAudio: remote?.read });
     else start(audio?.gameAudio, remote?.read);
     loadPlayerLater(game, root);
   } catch (error) {
     if (!publicId) throw error;
-    publicError('Не удалось загрузить ресурсы игры. Проверьте подключение к интернету и попробуйте снова.');
+    if (attempt === loadingAttempt) publicError(status, 'Не удалось загрузить материалы игры.', startPlayer);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

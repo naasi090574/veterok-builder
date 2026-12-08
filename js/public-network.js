@@ -1,4 +1,4 @@
-const temporary = new Set([408, 425, 429, 500, 502, 503, 504]);
+const temporary = new Set([408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
 
 export async function publicRequest(run, timeout = 10000) {
   for (let attempt = 0; ; attempt++) {
