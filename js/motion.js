@@ -27,6 +27,12 @@ function limits(start, end, radius, wrap) {
   return end - start >= 2 * radius ? [start + radius, end - radius] : [(start + end) / 2, (start + end) / 2];
 }
 
+function wrapAxis(next, velocity, min, max) {
+  if (next < min && velocity < -1e-8) return max;
+  if (next > max && velocity > 1e-8) return min;
+  return clamp(next, min, max);
+}
+
 const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current));
 
 export function advanceMotion(state, dt, geometry) {
@@ -81,12 +87,14 @@ export function advanceMotion(state, dt, geometry) {
       vx = Math.cos(state.heading);
       vy = Math.sin(state.heading);
       const nextX = state.x + vx * speed * dt, nextY = state.y + vy * speed * dt;
-      const hitX = right > left && (nextX < left || nextX > right);
-      const hitY = bottom > top && (nextY < top || nextY > bottom);
       if (wrappable) {
-        state.x = hitX ? (nextX < left ? right : left) : nextX;
-        state.y = hitY ? (nextY < top ? bottom : top) : nextY;
+        // Rotation can move an edge past the current position. Only wrap when
+        // travel is outward at that edge, never back on the next frame.
+        state.x = wrapAxis(nextX, vx, left, right);
+        state.y = wrapAxis(nextY, vy, top, bottom);
       } else {
+        const hitX = right > left && (nextX < left || nextX > right);
+        const hitY = bottom > top && (nextY < top || nextY > bottom);
         state.x = clamp(nextX, left, right);
         state.y = clamp(nextY, top, bottom);
         if (options.boundary === 'bounce' && (hitX || hitY)) state.heading = Math.atan2(hitY ? -vy : vy, hitX ? -vx : vx);
@@ -115,20 +123,27 @@ export function animateMotion(stage, elements, nodes, common) {
     (item.kinetics.direction !== 'none' || ['sway', 'spin', 'jump', 'pulse'].some(key => item.kinetics[key])));
   if (!active.length) return { reset() {}, pause() {}, freeze() {}, visibility() {}, dispose() {} };
   const tracks = active.map(item => ({ item, node: nodes.get(item.id), state: createMotion(item, common) }));
+  const byNode = new Map(tracks.map(track => [track.node, track]));
   for (const { node } of tracks) node.classList.add('is-animated');
-  function measure() {
+  function measure(entries) {
     const width = stage.clientWidth, height = stage.clientHeight;
-    for (const track of tracks) {
-      if (track.geometry?.width && width && height) {
+    if (!width || !height) return;
+    const updated = !entries || entries.some(({ target }) => target === stage) ?
+      tracks : entries.map(({ target }) => byNode.get(target)).filter(Boolean);
+    for (const track of updated) {
+      const prior = track.geometry;
+      const pieceWidth = track.node.offsetWidth, pieceHeight = track.node.offsetHeight;
+      if (!pieceWidth || !pieceHeight) continue;
+      if (prior && (width !== prior.width || height !== prior.height)) {
         const state = track.state;
-        if (state.x !== undefined) state.x *= width / track.geometry.width;
-        if (state.y !== undefined) state.y *= height / track.geometry.height;
+        if (state.x !== undefined) state.x *= width / prior.width;
+        if (state.y !== undefined) state.y *= height / prior.height;
         if (state.returning) {
-          state.returning.x *= width / track.geometry.width;
-          state.returning.y *= height / track.geometry.height;
+          state.returning.x *= width / prior.width;
+          state.returning.y *= height / prior.height;
         }
       }
-      track.geometry = { width, height, pieceWidth: track.node.offsetWidth, pieceHeight: track.node.offsetHeight };
+      track.geometry = { width, height, pieceWidth, pieceHeight };
     }
   }
   measure();
@@ -153,13 +168,16 @@ export function animateMotion(stage, elements, nodes, common) {
     const dt = Math.min(0.05, (now - (previous ?? now)) / 1000);
     previous = now;
     for (const { item, node, state, geometry } of tracks) {
-      if (frozen.has(item.id) || !geometry.width || !geometry.height) continue;
+      if (frozen.has(item.id) || !geometry?.width || !geometry.height) continue;
       const value = advanceMotion(state, dt, geometry);
       node.style.setProperty('--move-x', `${value.x - item.x * geometry.width / 100}px`);
       node.style.setProperty('--move-y', `${value.y - item.y * geometry.height / 100}px`);
       if (state.options.spin || state.options.sway) node.style.setProperty('--move-angle', `${value.angle - item.rotation}deg`);
       if (state.options.pulse) node.style.setProperty('--move-scale', value.scale);
-      if (value.clip) node.style.clipPath = areaClip(value, geometry);
+      // The field already clips its own edges. Avoid a changing polygon per
+      // snowflake when its motion region matches the whole field.
+      const { l, r, t, b } = value.region;
+      if (value.clip && (l || t || r !== geometry.width || b !== geometry.height)) node.style.clipPath = areaClip(value, geometry);
       else if (node.style.clipPath) node.style.clipPath = '';
     }
     schedule();

@@ -34,9 +34,9 @@ export function createCloudClient(config, {
     try { saveSession(next); } catch { /* Continue in memory when local storage is unavailable. */ }
   }
 
-  async function request(path, { method = 'GET', body, token, blob, headers = {}, cache = 'no-store' } = {}) {
+  async function request(path, { method = 'GET', body, token, blob, headers = {}, cache = 'no-store', signal } = {}) {
     const response = await fetcher(config.url + path, {
-      method, cache, redirect: 'error',
+      method, cache, signal, redirect: 'error',
       headers: { apikey: config.publishableKey, ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body && !blob ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body && !blob ? JSON.stringify(body) : body
@@ -80,7 +80,7 @@ export function createCloudClient(config, {
     return request(path, { ...options, token: active.access_token });
   }
 
-  return {
+  const client = {
     get session() { return session; },
     current,
     async signIn(email, password) {
@@ -114,9 +114,9 @@ export function createCloudClient(config, {
       await userRequest('/auth/v1/user', { method: 'PUT', body: { password } });
     },
     rows(table, query = '') { return userRequest(`/rest/v1/veterok_${table}?${query}`); },
-    rpc(name, payload, anonymous = false) {
+    rpc(name, payload, anonymous = false, signal) {
       const call = anonymous ? request : userRequest;
-      return call(`/rest/v1/rpc/veterok_${name}`, { method: 'POST', body: payload });
+      return call(`/rest/v1/rpc/veterok_${name}`, { method: 'POST', body: payload, signal });
     },
     upload(path, blob) {
       return userRequest(`/storage/v1/object/${bucket}/${path}`, { method: 'POST', body: blob,
@@ -129,21 +129,31 @@ export function createCloudClient(config, {
         ...(anonymous && config.publishableKey.startsWith('eyJ') ? { token: config.publishableKey } : {})
       });
     },
-    async signed(path) {
-      const result = await request(`/storage/v1/object/sign/${bucket}/${path}`, {
-        method: 'POST', body: { expiresIn: 120 },
+    signPublic(paths, signal) {
+      return request(`/storage/v1/object/sign/${bucket}`, {
+        method: 'POST', body: { expiresIn: 120, paths }, signal,
         ...(config.publishableKey.startsWith('eyJ') ? { token: config.publishableKey } : {})
       });
-      if (typeof result?.signedURL !== 'string' || !result.signedURL.startsWith('/')) throw new Error('Не получен адрес ресурса.');
-      const url = new URL(result.signedURL.startsWith('/storage/v1/') ? result.signedURL : `/storage/v1${result.signedURL}`, config.url);
-      if (url.origin !== config.url || !url.pathname.startsWith(`/storage/v1/object/sign/${bucket}/`)) {
+    },
+    async signed(path, signal) {
+      const result = await request(`/storage/v1/object/sign/${bucket}/${path}`, {
+        method: 'POST', body: { expiresIn: 120 }, signal,
+        ...(config.publishableKey.startsWith('eyJ') ? { token: config.publishableKey } : {})
+      });
+      return client.downloadSigned(result?.signedURL, path, signal);
+    },
+    async downloadSigned(signedURL, path, signal) {
+      if (typeof signedURL !== 'string' || !signedURL.startsWith('/')) throw new Error('Не получен адрес ресурса.');
+      const url = new URL(signedURL.startsWith('/storage/v1/') ? signedURL : `/storage/v1${signedURL}`, config.url);
+      if (url.origin !== config.url || url.pathname !== `/storage/v1/object/sign/${bucket}/${path}`) {
         throw new Error('Недопустимый адрес ресурса.');
       }
-      const response = await fetcher(url.href, { redirect: 'error' });
+      const response = await fetcher(url.href, { redirect: 'error', signal });
       if (!response.ok) throw new CloudError(response.status, 'Опубликованный ресурс недоступен.');
       return response.blob();
     }
   };
+  return client;
 }
 
 export const cloud = cloudEnabled ? createCloudClient(cloudConfig) : null;

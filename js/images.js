@@ -1,4 +1,5 @@
 const urls = new Map();
+const remoteUrls = new WeakMap();
 let remoteImage;
 export function useRemoteImages(reader) { remoteImage = reader; }
 let database;
@@ -73,7 +74,11 @@ const pendingImages = new Map();
 export async function prepareImageIds(ids, fonts = []) {
   await Promise.all([...new Set(ids)].filter(id => id && !urls.has(id)).map(id => {
     if (!pendingImages.has(id)) pendingImages.set(id, (remoteImage ? remoteImage(id) : imageBlob(id))
-      .then(blob => register(id, blob)).finally(() => pendingImages.delete(id)));
+      .then(blob => {
+        if (!remoteImage || !blob) return register(id, blob);
+        if (!remoteUrls.has(blob)) remoteUrls.set(blob, URL.createObjectURL(blob));
+        urls.set(id, remoteUrls.get(blob));
+      }).finally(() => pendingImages.delete(id)));
     return pendingImages.get(id);
   }));
   await Promise.allSettled([...new Set(fonts)].map(prepareFont));
