@@ -1,0 +1,79 @@
+name: Deploy Veterok Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+
+concurrency:
+  group: veterok-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.export.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: node --test tests/*.test.mjs
+      - name: Build Pages files
+        run: |
+          mkdir -p _site
+          cp -a index.html game.html .nojekyll assets js preview _site/
+      - name: Export active publications
+        id: export
+        env:
+          VETEROK_PAGES_EXPORT_TOKEN: ${{ secrets.VETEROK_PAGES_EXPORT_TOKEN }}
+          VETEROK_PAGES_BASE: https://naasi090574.github.io/veterok-builder/
+        run: |
+          first="$(mktemp -d)"
+          if node scripts/export-public-releases.mjs "$first"; then
+            if [ -d "$first/public-releases" ]; then mv "$first/public-releases" _site/; fi
+          else
+            echo "First export failed. Retrying once in a clean staging directory."
+            sleep 15
+            second="$(mktemp -d)"
+            node scripts/export-public-releases.mjs "$second"
+            if [ -d "$second/public-releases" ]; then mv "$second/public-releases" _site/; fi
+          fi
+      - name: Package Pages deployment
+        if: steps.export.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        with:
+          path: _site
+          retention-days: 1
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+
+  cleanup:
+    needs: [build, deploy]
+    if: always() && needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, { owner, repo, run_id: context.runId });
+            for (const artifact of artifacts.filter(item => item.name === 'github-pages')) {
+              await github.rest.actions.deleteArtifact({ owner, repo, artifact_id: artifact.id });
+            }
