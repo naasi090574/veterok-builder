@@ -44,6 +44,33 @@ const index = await currentIndex();
 const serialized = JSON.stringify(index);
 const fingerprint = await digestBytes(new TextEncoder().encode(serialized));
 const state = await oldState().catch(() => null);
+if (destination === '--verify') {
+  if (state?.fingerprint !== fingerprint || state.commit !== commit || !(Date.parse(state.expiresAt) > Date.now())) {
+    throw new Error('В Pages пока нет актуальной выгрузки.');
+  }
+  const download = limitRequests(8);
+  const copies = await Promise.all(index.map(({ public_id }) => download(() => publicRequest(async signal => {
+    const response = await fetch(new URL(`${public_id}.json`, pages), { cache: 'no-cache', signal });
+    if (!response.ok) throw Object.assign(new Error('Резервная публикация недоступна на Pages.'), { status: response.status });
+    const envelope = await response.json();
+    if (envelope.expiresAt !== state.expiresAt) throw new Error('В Pages смешаны версии выгрузки.');
+    const release = verifyRelease(envelope.manifest, public_id);
+    const background = release.game.backdrop;
+    if (background?.kind === 'image' && !Object.hasOwn(release.resources, background.asset)) {
+      throw new Error('В резерве отсутствует начальный фон.');
+    }
+    return Object.values(release.resources);
+  }))));
+  const media = new Map(copies.flat().map(resource => [resource.hash, resource]));
+  await Promise.all([...media.values()].map(resource => download(() => publicRequest(async signal => {
+    const response = await fetch(new URL(`media/${resource.hash}.bin`, pages), { signal });
+    if (!response.ok) throw Object.assign(new Error('Резервный файл недоступен на Pages.'), { status: response.status });
+    await verifyBlob(await response.blob(), resource, 'release');
+  }))));
+  console.log(`Проверено через публичный Pages: ${copies.length} игр, ${media.size} файлов.`);
+  process.exit(0);
+}
+
 if (state?.fingerprint === fingerprint && state.commit === commit && Date.parse(state.expiresAt) > Date.now() + 12 * 3600_000) {
   console.log('Резерв уже актуален.');
   if (process.env.GITHUB_OUTPUT) await output(false);

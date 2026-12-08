@@ -62,6 +62,23 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
 
+  verify:
+    needs: [build, deploy]
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify published manifest and files
+        env:
+          VETEROK_PAGES_EXPORT_TOKEN: ${{ secrets.VETEROK_PAGES_EXPORT_TOKEN }}
+          VETEROK_PAGES_BASE: https://naasi090574.github.io/veterok-builder/
+        run: |
+          for attempt in 1 2 3; do
+            if node scripts/export-public-releases.mjs --verify; then exit 0; fi
+            if [ "$attempt" != 3 ]; then sleep 10; fi
+          done
+          exit 1
+
   cleanup:
     needs: [build, deploy]
     if: always() && needs.build.outputs.changed == 'true'
