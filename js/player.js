@@ -1,5 +1,5 @@
 import { decoration, decorationMarkup, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
-import { waitForPlayerVisibility, watchPlayerVisibility } from './player-visibility.js';
+import { watchPlayerVisibility } from './player-visibility.js';
 import { loadPlayerStart, loadPlayerLater } from './player-assets.js';
 import { animateMotion } from './motion.js';
 import { demoGame } from './model.js';
@@ -27,7 +27,6 @@ async function startPlayer() {
   let remote;
   if (publicId) {
     root.innerHTML = '<div class="content" role="status">Загрузка игры…</div>';
-    if (embedded) await waitForPlayerVisibility(root);
     try {
       const { loadPublicGame } = await import('./cloud-player.js');
       remote = await loadPublicGame(publicId);
