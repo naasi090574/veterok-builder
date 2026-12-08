@@ -30,7 +30,17 @@ jobs:
         env:
           VETEROK_PAGES_EXPORT_TOKEN: ${{ secrets.VETEROK_PAGES_EXPORT_TOKEN }}
           VETEROK_PAGES_BASE: https://naasi090574.github.io/veterok-builder/
-        run: node scripts/export-public-releases.mjs _site
+        run: |
+          first="$(mktemp -d)"
+          if node scripts/export-public-releases.mjs "$first"; then
+            if [ -d "$first/public-releases" ]; then mv "$first/public-releases" _site/; fi
+          else
+            echo "First export failed. Retrying once in a clean staging directory."
+            sleep 15
+            second="$(mktemp -d)"
+            node scripts/export-public-releases.mjs "$second"
+            if [ -d "$second/public-releases" ]; then mv "$second/public-releases" _site/; fi
+          fi
       - name: Package Pages deployment
         if: steps.export.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
