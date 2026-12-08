@@ -47,3 +47,14 @@ test('periodic effects are independent by default and synchronized on request', 
   assert.notEqual(frames(false)[0].scale, frames(false)[1].scale);
   assert.equal(frames(true)[0].scale, frames(true)[1].scale);
 });
+
+test('rotating downward wrap does not jump back when its radius shrinks', () => {
+  const state = createMotion({ ...item, rotation: 0, kinetics: {
+    direction: 'down', boundary: 'wrap', speed: 20, spread: 0, spin: true, spinSpeed: 360
+  } });
+  // Entered from the top while vertically extended, then the box got shorter.
+  state.y = -35;
+  state.elapsed = 0.95;
+  const frame = advanceMotion(state, 0.05, geometry);
+  assert.ok(frame.y < 0);
+});

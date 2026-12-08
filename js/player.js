@@ -1,5 +1,5 @@
 import { decoration, decorationMarkup, paintCounter, rewardEnabled, rewardPlayer, soundFace } from './decor.js';
-import { watchPlayerVisibility } from './player-visibility.js';
+import { waitForPlayerVisibility, watchPlayerVisibility } from './player-visibility.js';
 import { loadPlayerStart, loadPlayerLater } from './player-assets.js';
 import { animateMotion } from './motion.js';
 import { demoGame } from './model.js';
@@ -12,34 +12,56 @@ const params = new URLSearchParams(location.search);
 const preview = params.has('preview');
 const id = params.get('id');
 const publicId = params.get('play');
+const previewGame = preview && !publicId ? getPreview() : null;
 const embedded = window.top !== window || params.has('embed');
 if (embedded) document.body.classList.add('player-embedded');
-let remote, cloudFailure = false;
-if (publicId) {
-  try {
-    const { loadPublicGame } = await import('./cloud-player.js');
-    remote = await loadPublicGame(publicId);
-  } catch { cloudFailure = true; }
+let game;
+
+function publicError(message) {
+  root.innerHTML = `<div class="content" role="status"><h1>Игра недоступна</h1><p>${message}</p>
+    <button class="button secondary" type="button" data-retry-game>Повторить загрузку</button></div>`;
+  root.querySelector('[data-retry-game]').addEventListener('click', () => location.reload());
 }
-const game = publicId ? remote?.game : preview ? getPreview() : id ? await games.get(id) : demoGame();
+
+async function startPlayer() {
+  let remote;
+  if (publicId) {
+    root.innerHTML = '<div class="content" role="status">Загрузка игры…</div>';
+    if (embedded) await waitForPlayerVisibility(root);
+    try {
+      const { loadPublicGame } = await import('./cloud-player.js');
+      remote = await loadPublicGame(publicId);
+    } catch (error) {
+      publicError(error.unavailable ? 'Проверьте ссылку. Возможно, публикация снята.' :
+        'Не удалось получить игру. Проверьте подключение к интернету и попробуйте снова.');
+      return;
+    }
+  }
+  game = publicId ? remote.game : preview ? previewGame : id ? await games.get(id) : demoGame();
+  if (!game) {
+    root.innerHTML = '<div class="content"><h1>Игра недоступна</h1><a class="button secondary" href="./index.html#games">Мои игры</a></div>';
+    return;
+  }
+  try {
+    const [implementation, audio] = await Promise.all([
+      game.breath ? import('./breath-player.js') : null,
+      game.audio || game.decor?.sound ? import('./game-audio.js') : null,
+      publicId ? loadPlayerStart(game) : loadPlayerStart(game).catch(() => {})
+    ]);
+    if (implementation) implementation.startBreathGame(root, game, { back, preview, embedded, gameAudio: audio?.gameAudio, readAudio: remote?.read });
+    else start(audio?.gameAudio, remote?.read);
+    loadPlayerLater(game, root);
+  } catch (error) {
+    if (!publicId) throw error;
+    publicError('Не удалось загрузить ресурсы игры. Проверьте подключение к интернету и попробуйте снова.');
+  }
+}
+
 const back = preview
-  ? `./index.html?resume=1#editor/${escape(encodeURIComponent(game?.id ?? 'new'))}`
+  ? `./index.html?resume=1#editor/${escape(encodeURIComponent(previewGame?.id ?? 'new'))}`
   : './index.html#home';
 
-if (!game) {
-  root.innerHTML = `<div class="content"><h1>Игра недоступна</h1>${publicId ?
-    (cloudFailure ? '<p>Проверьте ссылку и подключение к интернету.</p>' : '') :
-    '<a class="button secondary" href="./index.html#games">Мои игры</a>'}</div>`;
-} else {
-  const [implementation, audio] = await Promise.all([
-    game.breath ? import('./breath-player.js') : null,
-    game.audio || game.decor?.sound ? import('./game-audio.js') : null,
-    loadPlayerStart(game).catch(() => {})
-  ]);
-  if (implementation) implementation.startBreathGame(root, game, { back, preview, embedded, gameAudio: audio?.gameAudio, readAudio: remote?.read });
-  else start(audio?.gameAudio, remote?.read);
-  loadPlayerLater(game, root);
-}
+await startPlayer();
 
 function start(gameAudio, readAudio) {
   const customized = key => !!game.decor?.[key];

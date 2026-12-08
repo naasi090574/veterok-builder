@@ -33,3 +33,23 @@ export function watchPlayerVisibility(stage, change) {
   window.addEventListener('pageshow', () => { attached = true; notify(); });
   notify();
 }
+
+
+export function waitForPlayerVisibility(node) {
+  if (typeof IntersectionObserver !== 'function') return Promise.resolve();
+  return new Promise(resolve => {
+    let intersecting = false;
+    function ready() {
+      if (!intersecting || document.hidden) return;
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', ready);
+      resolve();
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      intersecting = entry.isIntersecting && entry.intersectionRatio > 0;
+      ready();
+    });
+    document.addEventListener('visibilitychange', ready);
+    observer.observe(node);
+  });
+}
