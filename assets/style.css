@@ -446,3 +446,20 @@ html:has(.player-embedded), body.player-embedded { background: transparent; over
 .composition-rotate { left: calc(50% - 6px); top: -19px; border-radius: 50%; cursor: crosshair; }
 .marquee-replacing .composition-frame, .marquee-replacing .resize-handle, .marquee-replacing .rotate-handle { visibility: hidden; }
 .marquee-replacing .piece.is-selected { outline: none; }
+
+.player-loading { position: relative; display: grid; place-items: center; min-height: min(52vh, 360px); background: #e8f4ef; border-radius: 14px; }
+.player-embedded .player-loading { min-height: 0; border-radius: 0; }
+.player-loading .scene-background:not([src]) { visibility: hidden; }
+.player-loading-status { position: absolute; right: 12px; bottom: 12px; z-index: 20; max-width: calc(100% - 24px); }
+.player-loading-spinner { display: block; width: 20px; height: 20px; border: 2px solid #fff9; border-top-color: #087562; border-radius: 50%; opacity: 0; animation: player-loading-spin .85s linear .35s infinite; }
+@keyframes player-loading-spin {
+  from { opacity: 1; transform: rotate(0deg); }
+  to { opacity: 1; transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-loading-spinner { opacity: 1; animation: none; }
+}
+.player-loading-card { padding: 8px; border-radius: 10px; background: #fffffff1; }
+.player-loading-card p { margin: 0 0 5px; font-size: 13px; }
+.player-loading-card .button { min-height: 30px; }
+.player-loading-controls { visibility: hidden; }

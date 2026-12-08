@@ -46,7 +46,8 @@ export function scene(game, { selected, editor = false, interactive = false, tar
   const color = /^#[0-9a-f]{6}$/i.test(backdrop?.color) ? backdrop.color : 'transparent';
   const fit = backdrop?.fit === 'cover' ? 'cover' : 'contain';
   const scale = Math.max(25, Math.min(200, Number(backdrop?.scale) || 100)) / 100;
-  const background = backdrop?.kind === 'image' ? `<img class="scene-background" alt="" draggable="false" src="${escape(imageUrl(backdrop.asset))}" style="object-fit:${fit};transform:scale(${scale})">` : '';
+  const backgroundUrl = imageUrl(backdrop?.asset);
+  const background = backdrop?.kind === 'image' ? `<img class="scene-background" alt="" draggable="false" ${backgroundUrl ? `src="${escape(backgroundUrl)}"` : ''} style="object-fit:${fit};transform:scale(${scale})">` : '';
   const scenery = backdrop ? '' : '<i class="scenery sun"></i><i class="scenery hill hill-back"></i><i class="scenery hill hill-front"></i><i class="scenery wind-line"></i>';
   return `<div class="scene scene-${backdrop ? 'custom' : escape(game.background)}" style="--ratio:${width}/${height};--ratio-number:${width / height};--scene-width:${width / height * 65}vh;--backdrop:${color}">
     ${scenery}${background}${elements}${rotateHandles}${overlay}

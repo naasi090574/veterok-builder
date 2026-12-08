@@ -52,12 +52,12 @@ export function loadPlayerStart(game) {
 export function loadPlayerLater(game, root) {
   const { later, laterFonts } = playerImagePlan(game);
   if (!later.length && !laterFonts.length) return;
-  const load = () => prepareImageIds(later, laterFonts).then(() => {
+  const load = () => Promise.allSettled(later.map(id => prepareImageIds([id], laterFonts.includes(id) ? [id] : []))).then(() => {
     for (const image of root.querySelectorAll('img[data-game-asset]:not([src])')) {
       const url = imageUrl(image.dataset.gameAsset);
       if (url) image.src = url;
     }
-  }).catch(() => {});
+  });
   if (globalThis.requestIdleCallback) requestIdleCallback(load, { timeout: 300 });
   else setTimeout(load, 0);
 }
