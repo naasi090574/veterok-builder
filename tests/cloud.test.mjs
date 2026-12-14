@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCloudClient, validCloudConfig } from '../js/cloud-client.js';
 import { playerProject } from '../js/cloud-public-project.js';
-import { resourceKey, verifyBlob } from '../js/cloud-media.js';
+import { resourceKey, verifyBlob, uploadMedia } from '../js/cloud-media.js';
 import { digestBytes } from '../js/media-digest.js';
 
 const config = { url: 'https://fixture.supabase.co', publishableKey: 'sb_publishable_fixture' };
@@ -96,4 +96,42 @@ test('recovery sends a PKCE challenge without placing the verifier in the redire
   await client.exchangeRecovery('fixture-code');
   assert.equal(messages[1].body.code_verifier, verifier);
   assert.equal(values.size, 0);
+});
+
+test('cloud media reuses verified files after reload and uploads missing files', async () => {
+  const blob = new Blob(['existing image'], { type: 'image/png' });
+  const calls = [];
+  const existing = {
+    read: async () => { calls.push('read'); return blob; },
+    upload: async () => { calls.push('upload'); }
+  };
+  await uploadMedia(existing, '22222222-2222-4222-8222-222222222222', blob, 'private');
+  assert.deepEqual(calls, ['read']);
+  const missingCalls = [];
+  let stored;
+  const missing = {
+    read: async () => {
+      missingCalls.push('read');
+      if (!stored) throw Object.assign(new Error('missing'), { status: 404 });
+      return stored;
+    },
+    upload: async (_, value) => { missingCalls.push('upload'); stored = value; }
+  };
+  await uploadMedia(missing, '33333333-3333-4333-8333-333333333333', blob, 'private');
+  assert.deepEqual(missingCalls, ['read', 'upload', 'read']);
+});
+
+test('cloud media never reuses corrupted data or retries denied reads as uploads', async () => {
+  const blob = new Blob(['correct image'], { type: 'image/png' });
+  let uploads = 0;
+  const owner = '44444444-4444-4444-8444-444444444444';
+  await assert.rejects(uploadMedia({
+    read: async () => new Blob(['wrong']),
+    upload: async () => { uploads++; }
+  }, owner, blob, 'private'), /целостности/);
+  await assert.rejects(uploadMedia({
+    read: async () => { throw Object.assign(new Error('denied'), { status: 403 }); },
+    upload: async () => { uploads++; }
+  }, owner, blob, 'private'), /denied/);
+  assert.equal(uploads, 0);
 });
