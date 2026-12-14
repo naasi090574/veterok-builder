@@ -284,7 +284,9 @@ export async function publishProject(id) {
   const owner = cloud?.session?.user.id;
   if (!owner) throw new Error('Войдите в личный кабинет.');
   return serial(id, async () => {
-    const version = await saveDraft(id, owner, { transfer: true });
+    // A synchronized draft already has a verified cloud version.
+    const existing = await cloudCheckpoint(owner, id);
+    const version = await saveDraft(id, owner, { transfer: !existing });
     const project = await games.get(id);
     const checkpoint = await cloudCheckpoint(owner, id);
     if (checkpoint.updatedAt !== project.updatedAt) throw new CloudError(409, 'Черновик изменился. Повторите публикацию.');
