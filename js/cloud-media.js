@@ -26,11 +26,23 @@ export async function uploadMedia(client, owner, blob, scope) {
   const resource = { path: `${owner}/${scope}/${hash}`, hash, size: blob.size, mime: blob.type || 'application/octet-stream' };
   const path = resourceKey(resource, scope);
   if (!confirmed.has(path)) {
-    const operation = client.upload(path, blob).catch(error => {
-      // Storage versions return either 400 or 409 for a duplicate.
-      if (![400, 409].includes(error.status)) throw error;
-    }).then(() => client.read(path)).then(stored => verifyBlob(stored, resource, scope))
-      .catch(error => { confirmed.delete(path); throw error; });
+    const operation = (async () => {
+      // Content-addressed files are immutable. Reuse an existing verified file
+      // instead of uploading its bytes again after a reload or game duplication.
+      let stored;
+      try { stored = await client.read(path); }
+      catch (error) {
+        // Storage can report missing objects as either 400 or 404.
+        if (![400, 404].includes(error.status)) throw error;
+        try { await client.upload(path, blob); }
+        catch (uploadError) {
+          // A concurrent save may have created the object in the meantime.
+          if (![400, 409].includes(uploadError.status)) throw uploadError;
+        }
+        stored = await client.read(path);
+      }
+      return verifyBlob(stored, resource, scope);
+    })().catch(error => { confirmed.delete(path); throw error; });
     confirmed.set(path, operation);
   }
   await confirmed.get(path);
